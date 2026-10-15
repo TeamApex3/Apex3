@@ -32,6 +32,9 @@ private:
     void identifier(int start);
     void number(int start);
     void string(int start, char quote);
+    // Lexes the expression inside `${ ... }` until the closing brace, which is
+    // emitted as an InterpEnd token. Nested strings recurse through string().
+    void interpolation();
     void lineComment();
     void blockComment(int start);
 

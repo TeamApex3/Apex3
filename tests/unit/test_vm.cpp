@@ -532,6 +532,24 @@ APX_TEST(vm_parity_compound_assignment) {
     checkParity("1 += 2;"); // parse error parity (invalid assignment target)
 }
 
+APX_TEST(vm_parity_string_interpolation) {
+    const char* code =
+        "let name = \"Ada\"; let n = 7;"
+        "Write(\"Hi ${name}, n=${n}!\");"
+        "Write(\"|\"); Write(\"${1 + 2}\");"
+        "let flag = true; Write(\"|\"); Write(\"${flag}\");";
+    Diagnostics diag;
+    APX_CHECK_EQ(runTree(code, diag),
+                 std::string("Hi Ada, n=7!|3|true"));
+    APX_CHECK_EQ(diag.count(), static_cast<std::size_t>(0));
+    checkParity(code);
+    // nested string inside an interpolation, comparison, array interpolation
+    checkParity("let x = \"a\"; Write(\"v=${x == \"a\"}\");");
+    checkParity("let a = [1, 2]; Write(\"arr=${a}\");");
+    checkParity("Write(\"ok ${\");");   // unterminated interpolation (lexer)
+    checkParity("Write(\"${ }\");");    // empty interpolation (parser)
+}
+
 APX_TEST(vm_apex3_info_simple_data) {
     Diagnostics vmDiag;
     APX_CHECK_EQ(runVm("Write(Apex3.Info(\"version\"));", vmDiag),

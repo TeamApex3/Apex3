@@ -31,6 +31,9 @@ const char* tokenTypeName(TokenType type) {
     switch (type) {
     case TokenType::Number: return "number";
     case TokenType::String: return "string";
+    case TokenType::StringOpen: return "string";
+    case TokenType::StringEnd: return "string";
+    case TokenType::InterpEnd: return "}";
     case TokenType::Identifier: return "identifier";
     case TokenType::Keyword: return "keyword";
     case TokenType::LeftParen: return "(";
@@ -154,39 +157,78 @@ void Lexer::number(int start) {
 
 void Lexer::string(int start, char quote) {
     std::string value;
-    while (!atEnd() && peek() != quote) {
-        char c = advance();
-        if (c == '\\' && !atEnd()) {
-            char escaped = advance();
-            switch (escaped) {
-            case 'n': value.push_back('\n'); break;
-            case 't': value.push_back('\t'); break;
-            case 'r': value.push_back('\r'); break;
-            case '0': value.push_back('\0'); break;
-            case '\\': value.push_back('\\'); break;
-            case '\'': value.push_back('\''); break;
-            case '"': value.push_back('"'); break;
-            default: value.push_back(escaped); break;
+    bool interpolated = false;
+    for (;;) {
+        while (!atEnd() && peek() != quote) {
+            char c = advance();
+            if (c == '\\' && !atEnd()) {
+                char escaped = advance();
+                switch (escaped) {
+                case 'n': value.push_back('\n'); break;
+                case 't': value.push_back('\t'); break;
+                case 'r': value.push_back('\r'); break;
+                case '0': value.push_back('\0'); break;
+                case '\\': value.push_back('\\'); break;
+                case '\'': value.push_back('\''); break;
+                case '"': value.push_back('"'); break;
+                default: value.push_back(escaped); break;
+                }
+            } else if (c == '$' && peek() == '{') {
+                advance(); // consume '{'
+                // Emit the literal collected so far as an opening part and
+                // lex the embedded expression (\\${ stays a literal "$").
+                Token token;
+                token.type = TokenType::StringOpen;
+                token.lexeme = text_.substr(static_cast<std::size_t>(start),
+                                            static_cast<std::size_t>(pos_ - start));
+                token.span = Span(start, pos_);
+                token.text = value;
+                tokens_.push_back(token);
+                interpolated = true;
+                value.clear();
+                interpolation();
+                start = pos_; // the next literal part starts after '}'
+            } else {
+                value.push_back(c);
             }
-        } else {
-            value.push_back(c);
         }
-    }
 
-    if (atEnd()) {
-        error(start, "unterminated string literal");
+        if (atEnd()) {
+            error(start, "unterminated string literal");
+            return;
+        }
+        advance(); // closing quote
+        int finish = pos_;
+
+        Token token;
+        token.type = interpolated ? TokenType::StringEnd : TokenType::String;
+        token.lexeme = text_.substr(static_cast<std::size_t>(start),
+                                    static_cast<std::size_t>(finish - start));
+        token.span = Span(start, finish);
+        token.text = value;
+        tokens_.push_back(token);
         return;
     }
-    advance(); // closing quote
-    int finish = pos_;
+}
 
-    Token token;
-    token.type = TokenType::String;
-    token.lexeme = text_.substr(static_cast<std::size_t>(start),
-                                static_cast<std::size_t>(finish - start));
-    token.span = Span(start, finish);
-    token.text = value;
-    tokens_.push_back(token);
+void Lexer::interpolation() {
+    while (!atEnd()) {
+        // tokenize() skips whitespace itself, so replicate it here because
+        // interpolation() feeds scanToken() directly.
+        char c = peek();
+        if (c == ' ' || c == '\t' || c == '\r' || c == '\n') {
+            advance();
+            continue;
+        }
+        if (c == '}') {
+            int closeStart = pos_;
+            advance();
+            add(TokenType::InterpEnd, closeStart, pos_);
+            return;
+        }
+        scanToken();
+    }
+    error(pos_ - 1 < 0 ? 0 : pos_ - 1, "unterminated string interpolation");
 }
 
 void Lexer::lineComment() {

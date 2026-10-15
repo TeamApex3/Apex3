@@ -72,6 +72,14 @@ APX_TEST(parser_compound_assignment_invalid_target) {
     APX_CHECK(diagnostics.hasErrors());
 }
 
+APX_TEST(parser_string_interpolation_desugars) {
+    Diagnostics diagnostics;
+    std::vector<StmtPtr> program = parseCode("let s = \"A${x}B\";", diagnostics);
+    APX_CHECK_EQ(diagnostics.count(), static_cast<std::size_t>(0));
+    APX_CHECK_EQ(dump(program),
+                 std::string("(let s (+ (+ \"A\" x) \"B\"))"));
+}
+
 APX_TEST(parser_right_associative_assignment) {
     Diagnostics diagnostics;
     std::vector<StmtPtr> program = parseCode("x = y = 5;", diagnostics);

@@ -14,6 +14,13 @@ enum class TokenType {
     Identifier,
     Keyword,
 
+    // string interpolation: "A${expr}B" lexes as
+    // StringOpen("A") expr InterpEnd StringEnd("B"); a string starting with
+    // the interpolation opens with StringOpen("") as well.
+    StringOpen,
+    StringEnd,
+    InterpEnd,
+
     // grouping and punctuation
     LeftParen,
     RightParen,

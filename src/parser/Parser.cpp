@@ -679,6 +679,55 @@ ExprPtr Parser::primary() {
         return std::move(lit);
     }
 
+    // "A${x}B" → pieces "A", x, "B" folded into a left-leaning `+` chain, so
+    // both engines evaluate it through their ordinary binary-plus paths (and
+    // the result is always a string because the chain starts with one).
+    if (match(TokenType::StringOpen)) {
+        Token first = previous();
+        std::vector<ExprPtr> pieces;
+        {
+            std::unique_ptr<LiteralExpr> lit(new LiteralExpr());
+            lit->span = first.span;
+            lit->kind = LiteralExpr::Kind::String;
+            lit->stringValue = first.text;
+            pieces.push_back(std::move(lit));
+        }
+        for (;;) {
+            pieces.push_back(assignment());
+            consume(TokenType::InterpEnd, "expected '}' to end interpolation");
+            if (match(TokenType::StringOpen)) {
+                const Token& tok = previous();
+                std::unique_ptr<LiteralExpr> lit(new LiteralExpr());
+                lit->span = tok.span;
+                lit->kind = LiteralExpr::Kind::String;
+                lit->stringValue = tok.text;
+                pieces.push_back(std::move(lit));
+                continue;
+            }
+            if (match(TokenType::StringEnd)) {
+                const Token& tok = previous();
+                std::unique_ptr<LiteralExpr> lit(new LiteralExpr());
+                lit->span = tok.span;
+                lit->kind = LiteralExpr::Kind::String;
+                lit->stringValue = tok.text;
+                pieces.push_back(std::move(lit));
+                break;
+            }
+            error(peek(), "expected string text after interpolation");
+            break;
+        }
+        ExprPtr acc = std::move(pieces[0]);
+        for (std::size_t i = 1; i < pieces.size(); ++i) {
+            std::unique_ptr<BinaryExpr> node(new BinaryExpr());
+            node->span = Span::merge(acc->span, pieces[i]->span);
+            node->op = "+";
+            node->left = std::move(acc);
+            node->right = std::move(pieces[i]);
+            acc = std::move(node);
+        }
+        return acc;
+    }
+
     if (matchKeyword("true") || matchKeyword("false")) {
         const Token& tok = previous();
         std::unique_ptr<LiteralExpr> lit(new LiteralExpr());

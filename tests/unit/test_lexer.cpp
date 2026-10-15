@@ -59,6 +59,38 @@ APX_TEST(lexer_compound_assignment_tokens) {
     APX_CHECK_EQ(tokens[17].lexeme, std::string("%="));
 }
 
+APX_TEST(lexer_string_interpolation_tokens) {
+    Diagnostics diagnostics;
+    std::vector<Token> tokens = lex("\"A${x}B\"", diagnostics);
+    APX_CHECK_EQ(diagnostics.count(), static_cast<std::size_t>(0));
+    APX_CHECK_EQ(tokens.size(), static_cast<std::size_t>(5));
+    APX_CHECK(tokens[0].type == TokenType::StringOpen);
+    APX_CHECK_EQ(tokens[0].text, std::string("A"));
+    APX_CHECK(tokens[1].type == TokenType::Identifier);
+    APX_CHECK_EQ(tokens[1].lexeme, std::string("x"));
+    APX_CHECK(tokens[2].type == TokenType::InterpEnd);
+    APX_CHECK(tokens[3].type == TokenType::StringEnd);
+    APX_CHECK_EQ(tokens[3].text, std::string("B"));
+    APX_CHECK(tokens[4].type == TokenType::EndOfFile);
+}
+
+APX_TEST(lexer_string_interpolation_nested_string) {
+    Diagnostics diagnostics;
+    std::vector<Token> tokens = lex("\"${f(\"in\")}\"", diagnostics);
+    APX_CHECK_EQ(diagnostics.count(), static_cast<std::size_t>(0));
+    // StringOpen("") f ( String("in") ) InterpEnd StringEnd("") EOF
+    APX_CHECK_EQ(tokens.size(), static_cast<std::size_t>(8));
+    APX_CHECK(tokens[0].type == TokenType::StringOpen);
+    APX_CHECK(tokens[1].type == TokenType::Identifier);
+    APX_CHECK(tokens[2].type == TokenType::LeftParen);
+    APX_CHECK(tokens[3].type == TokenType::String);
+    APX_CHECK_EQ(tokens[3].text, std::string("in"));
+    APX_CHECK(tokens[4].type == TokenType::RightParen);
+    APX_CHECK(tokens[5].type == TokenType::InterpEnd);
+    APX_CHECK(tokens[6].type == TokenType::StringEnd);
+    APX_CHECK(tokens[7].type == TokenType::EndOfFile);
+}
+
 APX_TEST(lexer_string_escapes) {
     Diagnostics diagnostics;
     std::vector<Token> tokens = lex("\"a\\nb\\t\\\"c\\\"\"", diagnostics);
