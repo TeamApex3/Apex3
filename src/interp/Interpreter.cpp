@@ -147,6 +147,24 @@ std::string buildSetCookie(const std::string& name, const std::string& value,
     return out;
 }
 
+// Converts an Apex3 scalar into a SQLite bind parameter. Booleans bind as the
+// integers 1/0; arrays, instances, callables and namespaces are not bindable
+// and raise a runtime error that is byte-identical in both engines.
+SqliteParam sqliteParamOf(Interpreter& interp, const Value& v,
+                          const Span& span, const char* fname) {
+    switch (v.type) {
+    case Value::Type::Nil: return SqliteParam::makeNull();
+    case Value::Type::Bool: return SqliteParam::makeInt(v.boolean ? 1 : 0);
+    case Value::Type::Int: return SqliteParam::makeInt(v.integer);
+    case Value::Type::Float: return SqliteParam::makeFloat(v.number);
+    case Value::Type::String: return SqliteParam::makeText(*v.text);
+    default: break;
+    }
+    interp.runtimeError(span, std::string(fname) +
+                                  "() parameters must be scalar values");
+    return SqliteParam::makeNull(); // unreachable (runtimeError is noreturn)
+}
+
 } // namespace
 
 // ------------------------------------------------------------------- Callables
@@ -1173,37 +1191,91 @@ void Interpreter::installSqliteNamespace() {
         if (!interp.sqliteClose(args[0].integer)) interp.runtimeError(span, "sqlite.close() invalid handle");
         return Value::makeNil();
     });
-    add("exec", 2, [](Interpreter& interp, std::vector<Value>& args, const Span& span) -> Value {
+    add("exec", -1, [](Interpreter& interp, std::vector<Value>& args, const Span& span) -> Value {
+        if (args.size() < 2 || args.size() > 3)
+            interp.runtimeError(span, "sqlite.exec(db, sql [, params]) has an invalid signature");
         if (args[0].type != Value::Type::Int) interp.runtimeError(span, "sqlite.exec() expects an integer handle");
         if (args[1].type != Value::Type::String) interp.runtimeError(span, "sqlite.exec() expects a string SQL");
         SqliteConn* conn = interp.sqliteConn(args[0].integer);
         if (!conn) interp.runtimeError(span, "sqlite.exec() invalid handle");
         std::string error;
-        if (!conn->exec(*args[1].text, &error)) interp.runtimeError(span, "sqlite.exec() failed: " + error);
+        if (args.size() == 3) {
+            // Parameterized form: one statement, ? placeholders, exact count.
+            if (args[2].type != Value::Type::Array)
+                interp.runtimeError(span, "sqlite.exec() expects an array of parameters");
+            const std::vector<Value>& values = *args[2].array;
+            std::vector<SqliteParam> params;
+            params.reserve(values.size());
+            for (std::size_t i = 0; i < values.size(); ++i)
+                params.push_back(sqliteParamOf(interp, values[i], span, "sqlite.exec"));
+            if (!conn->execPrepared(*args[1].text, params, &error))
+                interp.runtimeError(span, "sqlite.exec() failed: " + error);
+        } else if (!conn->exec(*args[1].text, &error)) {
+            interp.runtimeError(span, "sqlite.exec() failed: " + error);
+        }
         return Value::makeNil();
     });
-    add("query", 2, [](Interpreter& interp, std::vector<Value>& args, const Span& span) -> Value {
+    add("query", -1, [](Interpreter& interp, std::vector<Value>& args, const Span& span) -> Value {
+        if (args.size() < 2 || args.size() > 3)
+            interp.runtimeError(span, "sqlite.query(db, sql [, params]) has an invalid signature");
         if (args[0].type != Value::Type::Int) interp.runtimeError(span, "sqlite.query() expects an integer handle");
         if (args[1].type != Value::Type::String) interp.runtimeError(span, "sqlite.query() expects a string SQL");
         SqliteConn* conn = interp.sqliteConn(args[0].integer);
         if (!conn) interp.runtimeError(span, "sqlite.query() invalid handle");
+        std::vector<SqliteParam> params;
+        if (args.size() == 3) {
+            if (args[2].type != Value::Type::Array)
+                interp.runtimeError(span, "sqlite.query() expects an array of parameters");
+            const std::vector<Value>& values = *args[2].array;
+            params.reserve(values.size());
+            for (std::size_t i = 0; i < values.size(); ++i)
+                params.push_back(sqliteParamOf(interp, values[i], span, "sqlite.query"));
+        }
+        // One prepare pass supplies header + rows for both argument forms.
+        SqliteConn::QueryResult result;
         std::string error;
-        std::vector<std::string> header = conn->queryHeader(*args[1].text, error);
-        if (!error.empty()) interp.runtimeError(span, "sqlite.query() failed: " + error);
-        std::vector<SqliteConn::Row> rows = conn->queryRows(*args[1].text, error);
-        if (!error.empty()) interp.runtimeError(span, "sqlite.query() failed: " + error);
+        if (!conn->queryPrepared(*args[1].text, params, result, error))
+            interp.runtimeError(span, "sqlite.query() failed: " + error);
         // Result shape: first row is the column header, the rest are data rows.
         std::shared_ptr<std::vector<Value>> out = std::make_shared<std::vector<Value>>();
         std::shared_ptr<std::vector<Value>> headerRow = std::make_shared<std::vector<Value>>();
-        for (std::size_t i = 0; i < header.size(); ++i) headerRow->push_back(Value::makeString(header[i]));
+        for (std::size_t i = 0; i < result.header.size(); ++i) headerRow->push_back(Value::makeString(result.header[i]));
         out->push_back(Value::makeArray(headerRow));
-        for (std::size_t r = 0; r < rows.size(); ++r) {
+        for (std::size_t r = 0; r < result.rows.size(); ++r) {
             std::shared_ptr<std::vector<Value>> row = std::make_shared<std::vector<Value>>();
-            for (std::size_t c = 0; c < rows[r].values.size(); ++c) row->push_back(Value::makeString(rows[r].values[c]));
+            for (std::size_t c = 0; c < result.rows[r].values.size(); ++c) row->push_back(Value::makeString(result.rows[r].values[c]));
             out->push_back(Value::makeArray(row));
         }
         return Value::makeArray(out);
     });
+    add("lastId", 1, [](Interpreter& interp, std::vector<Value>& args, const Span& span) -> Value {
+        if (args[0].type != Value::Type::Int) interp.runtimeError(span, "sqlite.lastId() expects an integer handle");
+        SqliteConn* conn = interp.sqliteConn(args[0].integer);
+        if (!conn) interp.runtimeError(span, "sqlite.lastId() invalid handle");
+        return Value::makeInt(conn->lastInsertId());
+    });
+    add("changes", 1, [](Interpreter& interp, std::vector<Value>& args, const Span& span) -> Value {
+        if (args[0].type != Value::Type::Int) interp.runtimeError(span, "sqlite.changes() expects an integer handle");
+        SqliteConn* conn = interp.sqliteConn(args[0].integer);
+        if (!conn) interp.runtimeError(span, "sqlite.changes() invalid handle");
+        return Value::makeInt(conn->changes());
+    });
+    // Transaction shortcuts: BEGIN / COMMIT / ROLLBACK with engine-identical
+    // error prefixes (e.g. "sqlite.begin() failed: ...").
+    auto addTx = [&](const char* name, const char* sql) {
+        add(name, 1, [name, sql](Interpreter& interp, std::vector<Value>& args, const Span& span) -> Value {
+            std::string fname = std::string("sqlite.") + name;
+            if (args[0].type != Value::Type::Int) interp.runtimeError(span, fname + "() expects an integer handle");
+            SqliteConn* conn = interp.sqliteConn(args[0].integer);
+            if (!conn) interp.runtimeError(span, fname + "() invalid handle");
+            std::string error;
+            if (!conn->exec(sql, &error)) interp.runtimeError(span, fname + "() failed: " + error);
+            return Value::makeNil();
+        });
+    };
+    addTx("begin", "BEGIN");
+    addTx("commit", "COMMIT");
+    addTx("rollback", "ROLLBACK");
     globals_->define("sqlite", Value::makeNamespace(ns));
 }
 

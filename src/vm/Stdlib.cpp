@@ -61,6 +61,27 @@ long long argIntHandle(Vm& vm, VmValue* args, int index, const char* fname,
     return args[index].integer;
 }
 
+// Converts an Apex3 scalar into a SQLite bind parameter. Booleans bind as the
+// integers 1/0. Mirror of the tree helper in Interpreter.cpp — the runtime
+// error text must stay byte-identical between both engines.
+SqliteParam sqliteParamOf(Vm& vm, const VmValue& v, const Span& span,
+                          const char* fname) {
+    switch (v.type) {
+    case VmValue::Type::Nil: return SqliteParam::makeNull();
+    case VmValue::Type::Bool: return SqliteParam::makeInt(v.boolean ? 1 : 0);
+    case VmValue::Type::Int: return SqliteParam::makeInt(v.integer);
+    case VmValue::Type::Float: return SqliteParam::makeFloat(v.number);
+    case VmValue::Type::Obj:
+        if (v.isObjKind(VmObject::KString)) {
+            return SqliteParam::makeText(static_cast<StringObj*>(v.obj)->value);
+        }
+        break;
+    }
+    vm.runtimeError(span, std::string(fname) +
+                              "() parameters must be scalar values");
+    return SqliteParam::makeNull(); // unreachable (runtimeError is noreturn)
+}
+
 std::string jsonEscape(const std::string& text) {
     std::string out;
     out.reserve(text.size() + 8);
@@ -1058,8 +1079,12 @@ void registerSqliteNamespace(Vm& vm) {
         return VmValue::makeNil();
     });
 
-    vm.addNamespaceField(ns, "exec", 2, [](Vm& vm, VmValue* args, int,
-                                           const Span& span) {
+    vm.addNamespaceField(ns, "exec", -1, [](Vm& vm, VmValue* args, int argc,
+                                            const Span& span) {
+        if (argc < 2 || argc > 3) {
+            vm.runtimeError(span,
+                            "sqlite.exec(db, sql [, params]) has an invalid signature");
+        }
         long long handle = argIntHandle(vm, args, 0, "sqlite.exec", span);
         if (!args[1].isObjKind(VmObject::KString)) {
             vm.runtimeError(span, "sqlite.exec() expects a string SQL");
@@ -1069,14 +1094,34 @@ void registerSqliteNamespace(Vm& vm) {
         SqliteConn* conn = vm.sqliteConn(handle);
         if (!conn) vm.runtimeError(span, "sqlite.exec() invalid handle");
         std::string error;
-        if (!conn->exec(sql, &error)) {
+        if (argc == 3) {
+            // Parameterized form: one statement, ? placeholders, exact count.
+            if (!args[2].isObjKind(VmObject::KArray)) {
+                vm.runtimeError(span,
+                                "sqlite.exec() expects an array of parameters");
+            }
+            ArrayObj* values = static_cast<ArrayObj*>(args[2].obj);
+            std::vector<SqliteParam> params;
+            params.reserve(values->items.size());
+            for (std::size_t i = 0; i < values->items.size(); ++i) {
+                params.push_back(
+                    sqliteParamOf(vm, values->items[i], span, "sqlite.exec"));
+            }
+            if (!conn->execPrepared(sql, params, &error)) {
+                vm.runtimeError(span, "sqlite.exec() failed: " + error);
+            }
+        } else if (!conn->exec(sql, &error)) {
             vm.runtimeError(span, "sqlite.exec() failed: " + error);
         }
         return VmValue::makeNil();
     });
 
-    vm.addNamespaceField(ns, "query", 2, [](Vm& vm, VmValue* args, int,
-                                            const Span& span) {
+    vm.addNamespaceField(ns, "query", -1, [](Vm& vm, VmValue* args, int argc,
+                                             const Span& span) {
+        if (argc < 2 || argc > 3) {
+            vm.runtimeError(span,
+                            "sqlite.query(db, sql [, params]) has an invalid signature");
+        }
         long long handle = argIntHandle(vm, args, 0, "sqlite.query", span);
         if (!args[1].isObjKind(VmObject::KString)) {
             vm.runtimeError(span, "sqlite.query() expects a string SQL");
@@ -1085,11 +1130,25 @@ void registerSqliteNamespace(Vm& vm) {
             static_cast<StringObj*>(args[1].obj)->value;
         SqliteConn* conn = vm.sqliteConn(handle);
         if (!conn) vm.runtimeError(span, "sqlite.query() invalid handle");
+        std::vector<SqliteParam> params;
+        if (argc == 3) {
+            if (!args[2].isObjKind(VmObject::KArray)) {
+                vm.runtimeError(span,
+                                "sqlite.query() expects an array of parameters");
+            }
+            ArrayObj* values = static_cast<ArrayObj*>(args[2].obj);
+            params.reserve(values->items.size());
+            for (std::size_t i = 0; i < values->items.size(); ++i) {
+                params.push_back(
+                    sqliteParamOf(vm, values->items[i], span, "sqlite.query"));
+            }
+        }
+        // One prepare pass supplies header + rows for both argument forms.
+        SqliteConn::QueryResult result;
         std::string error;
-        std::vector<std::string> header = conn->queryHeader(sql, error);
-        if (!error.empty()) vm.runtimeError(span, "sqlite.query() failed: " + error);
-        std::vector<SqliteConn::Row> rows = conn->queryRows(sql, error);
-        if (!error.empty()) vm.runtimeError(span, "sqlite.query() failed: " + error);
+        if (!conn->queryPrepared(sql, params, result, error)) {
+            vm.runtimeError(span, "sqlite.query() failed: " + error);
+        }
         // Result shape: first row is the column header, the rest are data rows.
         VmValue outValue = VmValue::makeObj(vm.newArray());
         RootGuard outGuard(vm, outValue);
@@ -1097,22 +1156,59 @@ void registerSqliteNamespace(Vm& vm) {
         VmValue headerValue = VmValue::makeObj(vm.newArray());
         RootGuard headerGuard(vm, headerValue);
         ArrayObj* headerArr = static_cast<ArrayObj*>(headerValue.obj);
-        for (std::size_t i = 0; i < header.size(); ++i) {
-            headerArr->items.push_back(VmValue::makeObj(vm.newString(header[i])));
+        for (std::size_t i = 0; i < result.header.size(); ++i) {
+            headerArr->items.push_back(VmValue::makeObj(vm.newString(result.header[i])));
         }
         out->items.push_back(headerValue);
-        for (std::size_t r = 0; r < rows.size(); ++r) {
+        for (std::size_t r = 0; r < result.rows.size(); ++r) {
             VmValue rowValue = VmValue::makeObj(vm.newArray());
             RootGuard rowGuard(vm, rowValue);
             ArrayObj* rowArr = static_cast<ArrayObj*>(rowValue.obj);
-            for (std::size_t c = 0; c < rows[r].values.size(); ++c) {
+            for (std::size_t c = 0; c < result.rows[r].values.size(); ++c) {
                 rowArr->items.push_back(
-                    VmValue::makeObj(vm.newString(rows[r].values[c])));
+                    VmValue::makeObj(vm.newString(result.rows[r].values[c])));
             }
             out->items.push_back(rowValue);
         }
         return outValue;
     });
+
+    vm.addNamespaceField(ns, "lastId", 1, [](Vm& vm, VmValue* args, int,
+                                             const Span& span) {
+        long long handle = argIntHandle(vm, args, 0, "sqlite.lastId", span);
+        SqliteConn* conn = vm.sqliteConn(handle);
+        if (!conn) vm.runtimeError(span, "sqlite.lastId() invalid handle");
+        return VmValue::makeInt(conn->lastInsertId());
+    });
+
+    vm.addNamespaceField(ns, "changes", 1, [](Vm& vm, VmValue* args, int,
+                                              const Span& span) {
+        long long handle = argIntHandle(vm, args, 0, "sqlite.changes", span);
+        SqliteConn* conn = vm.sqliteConn(handle);
+        if (!conn) vm.runtimeError(span, "sqlite.changes() invalid handle");
+        return VmValue::makeInt(conn->changes());
+    });
+
+    // Transaction shortcuts: BEGIN / COMMIT / ROLLBACK with engine-identical
+    // error prefixes (e.g. "sqlite.begin() failed: ...").
+    auto addTx = [&vm](VmValue& nsValue, const char* name, const char* sql) {
+        std::string fname = std::string("sqlite.") + name;
+        vm.addNamespaceField(nsValue, name, 1,
+                             [fname, sql](Vm& vm, VmValue* args, int,
+                                          const Span& span) {
+            long long handle = argIntHandle(vm, args, 0, fname.c_str(), span);
+            SqliteConn* conn = vm.sqliteConn(handle);
+            if (!conn) vm.runtimeError(span, fname + "() invalid handle");
+            std::string error;
+            if (!conn->exec(sql, &error)) {
+                vm.runtimeError(span, fname + "() failed: " + error);
+            }
+            return VmValue::makeNil();
+        });
+    };
+    addTx(ns, "begin", "BEGIN");
+    addTx(ns, "commit", "COMMIT");
+    addTx(ns, "rollback", "ROLLBACK");
 
     vm.defineGlobal("sqlite", ns);
     vm.popRoot();

@@ -27,5 +27,6 @@ desktop.ini
 
 # Apex3 runtime
 *.apx3.out
+*.db
 .apex3-cache/
 apex3_packages/

@@ -128,6 +128,84 @@ APX_TEST(vm_parity_sqlite_errors) {
     std::remove("apex3_sqlite_err.db");
 }
 
+APX_TEST(vm_parity_sqlite_params) {
+    // Parameterized exec/query, lastId/changes and transactions. DROP TABLE
+    // keeps both engine runs deterministic on the shared database file.
+    const char* code =
+        "let db = sqlite.open(\"apex3_sqlite_params.db\");"
+        "sqlite.exec(db, \"DROP TABLE IF EXISTS t\");"
+        "sqlite.exec(db, \"CREATE TABLE t (id INTEGER PRIMARY KEY,"
+        " name TEXT, score REAL)\");"
+        "sqlite.exec(db, \"INSERT INTO t (name, score) VALUES (?, ?)\","
+        " [\"Ada\", 9.5]);"
+        "sqlite.exec(db, \"INSERT INTO t (name, score) VALUES (?, ?)\","
+        " [\"Linus\", 7.25]);"
+        "let rows = sqlite.query(db,"
+        " \"SELECT name, score FROM t WHERE id = ?\", [1]);"
+        "Write(len(rows)); Write(\"|\"); Write(rows[1][0]);"
+        " Write(\"|\"); Write(rows[1][1]);"
+        "Write(\"|\"); Write(sqlite.lastId(db));"
+        "sqlite.exec(db, \"DELETE FROM t WHERE name = ?\", [\"Linus\"]);"
+        "Write(\"|\"); Write(sqlite.changes(db));"
+        "let p = sqlite.query(db, \"SELECT ?, ?, ?, ?\","
+        " [42, 3.5, \"txt\", nil]);"
+        "Write(\"|\"); Write(p[1][0]); Write(\"|\"); Write(p[1][1]);"
+        " Write(\"|\"); Write(p[1][2]); Write(\"|\"); Write(p[1][3]);"
+        "let b = sqlite.query(db, \"SELECT ?\", [true]);"
+        "Write(\"|\"); Write(b[1][0]);"
+        "sqlite.begin(db);"
+        "sqlite.exec(db, \"INSERT INTO t (name) VALUES (?)\", [\"Tx\"]);"
+        "sqlite.rollback(db);"
+        "let r1 = sqlite.query(db,"
+        " \"SELECT COUNT(*) FROM t WHERE name = 'Tx'\");"
+        "Write(\"|\"); Write(r1[1][0]);"
+        "sqlite.begin(db);"
+        "sqlite.exec(db, \"INSERT INTO t (name) VALUES (?)\", [\"Tx\"]);"
+        "sqlite.commit(db);"
+        "let r2 = sqlite.query(db,"
+        " \"SELECT COUNT(*) FROM t WHERE name = 'Tx'\");"
+        "Write(\"|\"); Write(r2[1][0]);"
+        "sqlite.close(db);"
+        "Write(\"|done\");";
+    Diagnostics diag;
+    APX_CHECK_EQ(runTree(code, diag),
+                 std::string("2|Ada|9.5|2|1|42|3.5|txt|null|1|0|1|done"));
+    APX_CHECK_EQ(diag.count(), static_cast<std::size_t>(0));
+    checkParity(code);
+    std::remove("apex3_sqlite_params.db");
+}
+
+APX_TEST(vm_parity_sqlite_param_errors) {
+    // Error messages must be byte-identical across both engines.
+    std::remove("apex3_sqlite_perr.db");
+    const std::string open =
+        "let db = sqlite.open(\"apex3_sqlite_perr.db\");";
+    // placeholder / parameter count mismatch
+    checkParity(open + "sqlite.exec(db, \"SELECT ?\", []);");
+    checkParity(open + "sqlite.exec(db, \"SELECT ?, ?\", [7]);");
+    // parameterized SQL must stay a single statement (trailing INSERT would
+    // otherwise be silently dropped)
+    checkParity(open + "sqlite.exec(db, \"SELECT 1; SELECT 2\", [1]);");
+    // params must be an array of scalar values
+    checkParity(open + "sqlite.exec(db, \"SELECT 1\", \"x\");");
+    checkParity(open + "sqlite.exec(db, \"SELECT ?\", [[1]]);");
+    checkParity(open + "sqlite.query(db, \"SELECT 1\", 5);");
+    // a placeholder without a params argument is a count error, not NULL
+    checkParity(open + "sqlite.query(db, \"SELECT ?\");");
+    // arity
+    checkParity("sqlite.exec(1);");
+    checkParity("sqlite.query(1, \"x\", [], []);");
+    // handle errors on the new members
+    checkParity("sqlite.lastId(99);");
+    checkParity("sqlite.changes(\"x\");");
+    checkParity("sqlite.begin(99);");
+    checkParity("sqlite.commit(99);");
+    checkParity("sqlite.rollback(99);");
+    // nested transaction reported by SQLite itself (shared by both engines)
+    checkParity(open + "sqlite.begin(db); sqlite.begin(db);");
+    std::remove("apex3_sqlite_perr.db");
+}
+
 APX_TEST(vm_parity_control_flow) {
     checkParity(
         "let x = 10; if (x > 5) { Write(\"big\"); } else { Write(\"small\"); }");

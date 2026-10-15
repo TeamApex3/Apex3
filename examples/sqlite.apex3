@@ -12,11 +12,14 @@
       sqlite.exec(db, "CREATE TABLE IF NOT EXISTS contacts (" +
                       "id INTEGER PRIMARY KEY, name TEXT, email TEXT)");
       sqlite.exec(db, "DELETE FROM contacts");
-      sqlite.exec(db, "INSERT INTO contacts (name, email) VALUES " +
-                      "('Ada', 'ada@example.com'), " +
-                      "('Linus', 'linus@example.com')");
+      // ? placeholders bind values safely: user input can never change the SQL.
+      sqlite.exec(db, "INSERT INTO contacts (name, email) VALUES (?, ?)",
+                      ["Ada", "ada@example.com"]);
+      sqlite.exec(db, "INSERT INTO contacts (name, email) VALUES (?, ?)",
+                      ["Linus", "linus@example.com"]);
 
       // query() returns an array of rows; the first row is the header.
+      // The optional third argument supplies the ? parameter values.
       let rows = sqlite.query(db, "SELECT id, name, email FROM contacts" +
                                   " ORDER BY id");
   </apex3>
