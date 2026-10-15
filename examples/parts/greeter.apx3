@@ -1,0 +1,8 @@
+﻿fn greet(name) {
+    return "Merhaba, " + name + "!";
+}
+
+class Greeter {
+    fn __construct(locale) { this.locale = locale; }
+    fn hello() { return "selam (" + this.locale + ")"; }
+}

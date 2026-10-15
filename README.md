@@ -1,0 +1,166 @@
+# Apex3
+
+> **A**dvanced **P**rogramming **E**xtension for **X**ML/HTML
+
+HTML içine gömülen, sunucu taraflı ve **canlı** çalışan bir programlama dili ve
+runtime'ı. PHP'nin şablon modeline benzer, nesne tabanlı bir dile yönelir; paket
+sistemi Node.js'i andırır; yapılandırma XML tabanlıdır.
+
+```
+<h1>Merhaba, Apex3!</h1>
+<apex3>
+    let user = new User("Ali");
+    Write(user.greet());
+</apex3>
+```
+
+`<apex3> ... </apex3>` ve `<apex3= ifade >` blokları **yalnızca sunucuda** çalışır;
+ham kaynak istemciye asla gönderilmez.
+
+## Durum
+
+- **Faz 0 — İskelet:** ✅ şablon tarama, yapılandırma, hata raporlama
+- **Faz 1 — Paket Yöneticisi:** ✅ `apex3 -i/-r/-u/-ls/search/info/pack`
+- **Faz 2 — Lexer & Parser:** ✅ `apex3 parse` / `apex3 tokens` (AST üretimi)
+- **Faz 3 — Interpreter:** ✅ `apex3 run` kodu çalıştırır, hataları raporlar
+- **Faz 4 — Modüller:** ✅ `import`, `.apx3` parçaları, import-once
+- **Faz 5 — HTTP Sunucusu:** ✅ `apex3 serve`, `request`/`response`, hot reload
+- **Faz 6 — Bytecode VM:** ✅ Varsayılan motor bytecode VM + GC +
+  stdlib; `--tree` ile ağaç yürütmeci (`<vm enabled>`)
+- **Faz 7 — Canlı Hata Sayfası + Info():** ✅ İngilizce hata mesajları,
+  tam ekran hata/bilgi sayfası, `Apex3.Info()` (iki motorda parite)
+
+135 birim testi; motor paritesi (VM ≡ ağaç) dahil.
+
+Ayrıntılar: [docs/roadmap.md](docs/roadmap.md), [docs/language.md](docs/language.md),
+[docs/packages.md](docs/packages.md).
+
+## Gereksinimler
+
+- Windows 10+ (win64 paketi için; win32 paketi eski Windows'larda da çalışır)
+- Derleme için MSYS2 (UCRT64 + i686 mingw-w64 toolchain) ve CMake 3.10+
+- PowerShell önerilir
+
+## Derleme
+
+Toolchain MSYS2 üzerinden; iki mimari için de:
+
+```powershell
+# win64 (varsayılan)
+cmake -S . -B build64 -G Ninja -DCMAKE_BUILD_TYPE=Release `
+  -DCMAKE_C_COMPILER=D:/PROJELER/tools/msys64/ucrt64/bin/gcc.exe `
+  -DCMAKE_CXX_COMPILER=D:/PROJELER/tools/msys64/ucrt64/bin/g++.exe `
+  -DCMAKE_MAKE_PROGRAM=D:/PROJELER/tools/msys64/ucrt64/bin/ninja.exe
+cmake --build build64
+
+# win32
+cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release `
+  -DCMAKE_C_COMPILER=D:/PROJELER/tools/msys64/mingw32/bin/gcc.exe `
+  -DCMAKE_CXX_COMPILER=D:/PROJELER/tools/msys64/mingw32/bin/g++.exe `
+  -DCMAKE_MAKE_PROGRAM=D:/PROJELER/tools/msys64/ucrt64/bin/ninja.exe
+cmake --build build
+```
+
+Gerekli MSYS2 paketleri: `mingw-w64-ucrt-x86_64-{gcc,cmake,ninja}`,
+`mingw-w64-i686-gcc`.
+
+MinGW derlemelerinde CMake, runtime DLL'lerini (`libstdc++`, `libgcc`) çıkış
+dizinine otomatik kopyalar — binary, PATH'te eski/uyumsuz bir `libstdc++-6.dll`
+bulunsa bile gölgeden etkilenmez.
+
+## Kullanım
+
+```powershell
+build\bin\apex3.exe version
+build\bin\apex3.exe lint examples\hello.apex3
+build\bin\apex3.exe parse examples\hello.apex3   # AST dump
+build\bin\apex3.exe tokens examples\hello.apex3  # token stream
+build\bin\apex3.exe run  examples\hello.apex3    # bytecode VM ile
+build\bin\apex3.exe run  examples\hello.apex3 --tree  # ağaç yürütmeci ile
+build\bin\apex3.exe serve 8080                  # canlı HTTP sunucusu
+```
+
+Canlı çalışma zamanı bilgisi (`serve` sırasında veya `run` ile):
+
+```apex3
+<!-- tek anahtar: düz veri -->
+<apex3= Apex3.Info("version") >
+
+<!-- argümansız: tam ekran "Apex3 Runtime Info" sayfası -->
+<apex3> Write(Apex3.Info()); </apex3>
+```
+
+Hatalar tam ekran bir sayfada gösterilir (kaynak satır + imleç + Reload);
+`report` modunda 2sn'de bir otomatik yenilenir.
+
+build\bin\apex3.exe -i .\demo.apackage     # yerel kur
+build\bin\apex3.exe -i demo                # kayit defterinden kur
+build\bin\apex3.exe -ls                    # kurulu paketler
+build\bin\apex3.exe -r demo                # kaldir
+build\bin\apex3.exe pack proje.apackage    # paketle
+```
+
+Paket düzeni ve format: [docs/packages.md](docs/packages.md).
+
+## Kurulum
+
+Kurulum paketi üretmek için (Release ikilisi + DLL'ler + belgeler):
+
+```powershell
+cmake --build build --target apex3      # win32
+cmake --build build64                   # win64 (varsa)
+powershell -ExecutionPolicy Bypass -File installer\build-installer.ps1
+# tek mimari: -Arch win32  veya  -Arch win64
+```
+
+Çıktılar `dist/` altına düşer:
+
+- `Apex3-<surum>-win32.zip` / `Apex3-<surum>-win64.zip` — taşınabilir arsiv;
+  çıkarıp `install.ps1` çalıştırın
+- `Apex3-Setup-<surum>-<arch>.exe` — Inno Setup 6 kurulu ise GUI kurulumu (opsiyonel)
+
+Kullanıcıya yaygın yol (ZIP):
+
+```powershell
+Expand-Archive Apex3-0.1.0-win32.zip -DestinationPath .
+powershell -ExecutionPolicy Bypass -File Apex3-0.1.0-win32\install.ps1
+# opsiyonel: -InstallDir "D:\Apex3"  -Scope Machine  -NoPath  -Quiet
+apex3 version    # yeni terminal penceresinde
+```
+
+Kaldırma:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File "$env:LOCALAPPDATA\Programs\Apex3\uninstall.ps1"
+```
+
+Kurulum; dosyaları hedef dize kopyalar, `bin`'i PATH'e ekler (User veya
+Machine), Başlat menüsü kısayolları ve kayıt defteri kaldırma kaydı oluşturur.
+
+## Testler
+
+```powershell
+cmake --build build
+build\bin\apex3_tests.exe
+ctest --test-dir build --output-on-failure
+```
+
+## Proje Yapısı
+
+```
+src/common/     Kaynak, diagnostik, XML, Fs (Win32), Sha256, Http (WinINet)
+src/config/     config.xml yapılandırması
+src/template/   HTML <-> <apex3> şablon tarayıcı
+src/lexer/      Kod tokenizer (Token, Lexer)
+src/ast/        Soyut sözdizimi ağacı düğümleri
+src/parser/     Özyinelemeli iniş parser + şablon->program
+src/interp/     Tree-walking interpreter + Renderer (canlı runtime)
+src/vm/         Bytecode derleyici, yığın VM, GC, stdlib (varsayılan motor)
+src/server/     HTTP sunucusu (WinSock), router, istek/yanıt
+src/packages/   Paket yöneticisi (manifest, registry, lock, arşiv, manager)
+src/runtime/    Public C ABI (include/apex3/apex3.h)
+third_party/miniz/   Gömülü ZIP
+tests/unit/     Birim testleri
+docs/           Şartname, yol haritası, paketler
+examples/       Örnek .apex3 dosyaları
+```

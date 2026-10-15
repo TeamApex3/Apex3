@@ -1,0 +1,307 @@
+#include "lexer/Lexer.h"
+
+#include <cctype>
+#include <cstdlib>
+
+namespace apex3 {
+
+namespace {
+
+bool isIdentStart(char c) {
+    return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c == '_';
+}
+
+bool isIdentPart(char c) {
+    return isIdentStart(c) || (c >= '0' && c <= '9');
+}
+
+bool isDigit(char c) { return c >= '0' && c <= '9'; }
+
+bool isKeywordText(const std::string& s) {
+    return s == "let" || s == "fn" || s == "if" || s == "else" ||
+           s == "while" || s == "for" || s == "return" || s == "class" ||
+           s == "new" || s == "this" || s == "true" || s == "false" ||
+           s == "nil" || s == "extends" || s == "import" ||
+           s == "try" || s == "catch" || s == "throw";
+}
+
+} // namespace
+
+const char* tokenTypeName(TokenType type) {
+    switch (type) {
+    case TokenType::Number: return "number";
+    case TokenType::String: return "string";
+    case TokenType::Identifier: return "identifier";
+    case TokenType::Keyword: return "keyword";
+    case TokenType::LeftParen: return "(";
+    case TokenType::RightParen: return ")";
+    case TokenType::LeftBrace: return "{";
+    case TokenType::RightBrace: return "}";
+    case TokenType::LeftBracket: return "[";
+    case TokenType::RightBracket: return "]";
+    case TokenType::Comma: return ",";
+    case TokenType::Dot: return ".";
+    case TokenType::Semicolon: return ";";
+    case TokenType::Plus: return "+";
+    case TokenType::Minus: return "-";
+    case TokenType::Star: return "*";
+    case TokenType::Slash: return "/";
+    case TokenType::Percent: return "%";
+    case TokenType::Assign: return "=";
+    case TokenType::EqualEqual: return "==";
+    case TokenType::BangEqual: return "!=";
+    case TokenType::Less: return "<";
+    case TokenType::LessEqual: return "<=";
+    case TokenType::Greater: return ">";
+    case TokenType::GreaterEqual: return ">=";
+    case TokenType::AndAnd: return "&&";
+    case TokenType::OrOr: return "||";
+    case TokenType::Bang: return "!";
+    case TokenType::EndOfFile: return "end of file";
+    }
+    return "?";
+}
+
+bool Token::isKeyword(const char* keyword) const {
+    return type == TokenType::Keyword && lexeme == keyword;
+}
+
+Lexer::Lexer(const Source& source, const Span& range, Diagnostics& diagnostics)
+    : source_(source), text_(source.text()), diagnostics_(diagnostics),
+      start_(range.start), end_(range.end), pos_(range.start) {
+    if (start_ < 0) start_ = 0;
+    if (end_ > static_cast<int>(text_.size())) end_ = static_cast<int>(text_.size());
+    if (end_ < start_) end_ = start_;
+    // Skip a UTF-8 BOM at the very start of a file (Windows editors add it).
+    if (start_ == 0 && end_ - start_ >= 3 &&
+        static_cast<unsigned char>(text_[0]) == 0xEF &&
+        static_cast<unsigned char>(text_[1]) == 0xBB &&
+        static_cast<unsigned char>(text_[2]) == 0xBF) {
+        start_ = 3;
+        if (pos_ < start_) pos_ = start_;
+    }
+}
+
+char Lexer::peek(int ahead) const {
+    int index = pos_ + ahead;
+    if (index < start_ || index >= end_) return '\0';
+    return text_[static_cast<std::size_t>(index)];
+}
+
+bool Lexer::atEnd() const { return pos_ >= end_; }
+
+char Lexer::advance() {
+    return text_[static_cast<std::size_t>(pos_++)];
+}
+
+bool Lexer::match(char expected) {
+    if (atEnd()) return false;
+    if (text_[static_cast<std::size_t>(pos_)] != expected) return false;
+    ++pos_;
+    return true;
+}
+
+void Lexer::add(TokenType type, int start, int end) {
+    Token token;
+    token.type = type;
+    token.lexeme = text_.substr(static_cast<std::size_t>(start),
+                                static_cast<std::size_t>(end - start));
+    token.span = Span(start, end);
+    tokens_.push_back(token);
+}
+
+void Lexer::error(int offset, const std::string& message) {
+    diagnostics_.report(Severity::Error, source_, Span(offset, offset + 1), message);
+}
+
+void Lexer::identifier(int start) {
+    while (isIdentPart(peek())) advance();
+    int finish = pos_;
+    Token token;
+    token.lexeme = text_.substr(static_cast<std::size_t>(start),
+                                static_cast<std::size_t>(finish - start));
+    token.span = Span(start, finish);
+    token.type = isKeywordText(token.lexeme) ? TokenType::Keyword
+                                             : TokenType::Identifier;
+    tokens_.push_back(token);
+}
+
+void Lexer::number(int start) {
+    while (isDigit(peek())) advance();
+
+    bool isFloat = false;
+    if (peek() == '.' && isDigit(peek(1))) {
+        isFloat = true;
+        advance();
+        while (isDigit(peek())) advance();
+    }
+
+    int finish = pos_;
+    Token token;
+    token.type = TokenType::Number;
+    token.lexeme = text_.substr(static_cast<std::size_t>(start),
+                                static_cast<std::size_t>(finish - start));
+    token.span = Span(start, finish);
+    token.isFloat = isFloat;
+    token.number = std::strtod(token.lexeme.c_str(), nullptr);
+    tokens_.push_back(token);
+}
+
+void Lexer::string(int start, char quote) {
+    std::string value;
+    while (!atEnd() && peek() != quote) {
+        char c = advance();
+        if (c == '\\' && !atEnd()) {
+            char escaped = advance();
+            switch (escaped) {
+            case 'n': value.push_back('\n'); break;
+            case 't': value.push_back('\t'); break;
+            case 'r': value.push_back('\r'); break;
+            case '0': value.push_back('\0'); break;
+            case '\\': value.push_back('\\'); break;
+            case '\'': value.push_back('\''); break;
+            case '"': value.push_back('"'); break;
+            default: value.push_back(escaped); break;
+            }
+        } else {
+            value.push_back(c);
+        }
+    }
+
+    if (atEnd()) {
+        error(start, "unterminated string literal");
+        return;
+    }
+    advance(); // closing quote
+    int finish = pos_;
+
+    Token token;
+    token.type = TokenType::String;
+    token.lexeme = text_.substr(static_cast<std::size_t>(start),
+                                static_cast<std::size_t>(finish - start));
+    token.span = Span(start, finish);
+    token.text = value;
+    tokens_.push_back(token);
+}
+
+void Lexer::lineComment() {
+    while (!atEnd() && peek() != '\n') advance();
+}
+
+void Lexer::blockComment(int start) {
+    while (!atEnd()) {
+        if (peek() == '*' && peek(1) == '/') {
+            advance();
+            advance();
+            return;
+        }
+        advance();
+    }
+    error(start, "unterminated block comment");
+}
+
+void Lexer::scanToken() {
+    int start = pos_;
+    char c = advance();
+
+    switch (c) {
+    case '(': add(TokenType::LeftParen, start, pos_); return;
+    case ')': add(TokenType::RightParen, start, pos_); return;
+    case '{': add(TokenType::LeftBrace, start, pos_); return;
+    case '}': add(TokenType::RightBrace, start, pos_); return;
+    case '[': add(TokenType::LeftBracket, start, pos_); return;
+    case ']': add(TokenType::RightBracket, start, pos_); return;
+    case ',': add(TokenType::Comma, start, pos_); return;
+    case '.': add(TokenType::Dot, start, pos_); return;
+    case ';': add(TokenType::Semicolon, start, pos_); return;
+    case '+': add(TokenType::Plus, start, pos_); return;
+    case '-': add(TokenType::Minus, start, pos_); return;
+    case '*': add(TokenType::Star, start, pos_); return;
+    case '%': add(TokenType::Percent, start, pos_); return;
+
+    case '/':
+        if (match('/')) {
+            lineComment();
+            return;
+        }
+        if (match('*')) {
+            blockComment(start);
+            return;
+        }
+        add(TokenType::Slash, start, pos_);
+        return;
+
+    case '=': {
+        TokenType type = match('=') ? TokenType::EqualEqual : TokenType::Assign;
+        add(type, start, pos_);
+        return;
+    }
+    case '!': {
+        TokenType type = match('=') ? TokenType::BangEqual : TokenType::Bang;
+        add(type, start, pos_);
+        return;
+    }
+    case '<': {
+        TokenType type = match('=') ? TokenType::LessEqual : TokenType::Less;
+        add(type, start, pos_);
+        return;
+    }
+    case '>': {
+        TokenType type = match('=') ? TokenType::GreaterEqual : TokenType::Greater;
+        add(type, start, pos_);
+        return;
+    }
+    case '&':
+        if (match('&')) {
+            add(TokenType::AndAnd, start, pos_);
+            return;
+        }
+        error(start, "unexpected character '&' (did you mean '&&'?)");
+        return;
+    case '|':
+        if (match('|')) {
+            add(TokenType::OrOr, start, pos_);
+            return;
+        }
+        error(start, "unexpected character '|' (did you mean '||'?)");
+        return;
+
+    default:
+        break;
+    }
+
+    if (isIdentStart(c)) {
+        identifier(start);
+        return;
+    }
+    if (isDigit(c)) {
+        number(start);
+        return;
+    }
+    if (c == '"' || c == '\'') {
+        string(start, c);
+        return;
+    }
+
+    error(start, std::string("unexpected character '") + c + "'");
+}
+
+std::vector<Token> Lexer::tokenize() {
+    while (!atEnd()) {
+        char c = peek();
+        if (c == ' ' || c == '\t' || c == '\r' || c == '\n') {
+            advance();
+            continue;
+        }
+        scanToken();
+    }
+
+    Token eof;
+    eof.type = TokenType::EndOfFile;
+    eof.lexeme = "";
+    eof.span = Span(end_, end_);
+    tokens_.push_back(eof);
+    return tokens_;
+}
+
+} // namespace apex3

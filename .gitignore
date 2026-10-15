@@ -1,0 +1,31 @@
+# Build output
+/build/
+build/
+build64/
+/dist/
+*.o
+*.obj
+*.exe
+*.a
+*.lib
+*.dll
+*.zip
+
+# CMake
+CMakeCache.txt
+CMakeFiles/
+cmake_install.cmake
+Makefile
+mingw32-make
+
+# Editor / OS
+.vscode/
+.idea/
+*.swp
+Thumbs.db
+desktop.ini
+
+# Apex3 runtime
+*.apx3.out
+.apex3-cache/
+apex3_packages/

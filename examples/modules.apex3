@@ -1,0 +1,9 @@
+﻿<!DOCTYPE html>
+<html>
+<body>
+  <apex3>import "parts/greeter.apx3";</apex3>
+  <h1><apex3= greet("Ali") ></h1>
+  <p><apex3= new Greeter("tr_TR").hello() ></p>
+  <apex3>import "parts/greeter.apx3";</apex3>  <apex3>Write("ok");</apex3>
+</body>
+</html>

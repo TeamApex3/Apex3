@@ -1,0 +1,528 @@
+#include "test_framework.h"
+
+#include <cstdio>
+#include <sstream>
+#include <string>
+#include <vector>
+
+#include "common/Diagnostics.h"
+#include "common/Source.h"
+#include "config/Config.h"
+#include "interp/Interpreter.h"
+#include "interp/Renderer.h"
+#include "lexer/Lexer.h"
+#include "parser/Parser.h"
+#include "template/TemplateScanner.h"
+#include "vm/Vm.h"
+
+using namespace apex3;
+
+namespace {
+
+void runProgram(Interpreter* interpreter, Vm* vm, const Source& source,
+                Diagnostics& diagnostics) {
+    Lexer lexer(source, Span(0, static_cast<int>(source.size())), diagnostics);
+    Parser parser(source, diagnostics, lexer.tokenize());
+    std::vector<StmtPtr> program = parser.parseProgram();
+    for (std::size_t i = 0; i < program.size(); ++i) {
+        if (interpreter) interpreter->executeStatement(program[i].get());
+        else vm->executeStatement(program[i].get());
+    }
+}
+
+std::string runTree(const std::string& code, Diagnostics& diagnostics,
+                    const ImportResolver& resolver = ImportResolver()) {
+    Source source("mem.apex3", code);
+    std::ostringstream out;
+    Interpreter interpreter(source, diagnostics, out, resolver);
+    runProgram(&interpreter, NULL, source, diagnostics);
+    return out.str();
+}
+
+std::string runVm(const std::string& code, Diagnostics& diagnostics,
+                  const ImportResolver& resolver = ImportResolver()) {
+    Source source("mem.apex3", code);
+    std::ostringstream out;
+    Vm vm(source, diagnostics, out, resolver);
+    runProgram(NULL, &vm, source, diagnostics);
+    return out.str();
+}
+
+void checkParity(const std::string& code,
+                 const ImportResolver& resolver = ImportResolver()) {
+    Diagnostics treeDiag;
+    Diagnostics vmDiag;
+    std::string treeOut = runTree(code, treeDiag, resolver);
+    std::string vmOut = runVm(code, vmDiag, resolver);
+    if (treeOut != vmOut) {
+        apxtest::fail("parity output: tree='" + treeOut + "' vm='" + vmOut +
+                          "' code=" + code,
+                      __FILE__, __LINE__);
+    }
+    if (treeDiag.count() != vmDiag.count()) {
+        apxtest::fail(
+            "parity diagnostic count: tree=" + std::to_string(treeDiag.count()) +
+                " vm=" + std::to_string(vmDiag.count()) + " code=" + code,
+            __FILE__, __LINE__);
+    }
+    for (std::size_t i = 0; i < treeDiag.count() && i < vmDiag.count(); ++i) {
+        if (treeDiag.items()[i].message != vmDiag.items()[i].message) {
+            apxtest::fail("parity message: tree='" + treeDiag.items()[i].message +
+                              "' vm='" + vmDiag.items()[i].message +
+                              "' code=" + code,
+                          __FILE__, __LINE__);
+        }
+    }
+}
+
+} // namespace
+
+APX_TEST(vm_parity_basics) {
+    checkParity("Write(1 + 2 * 3);");
+    checkParity("Write(\"n=\" + 5);");
+    checkParity("Write(1 / 2);");
+    checkParity("Write(6 / 3);");
+    checkParity("Write(7 % 3);");
+    checkParity("Write(-3 + 1);");
+    checkParity("Write(1 < 2 && 3 >= 3);");
+    checkParity("Write(0 || \"fallback\");");
+    checkParity("Write(1 && 0);");
+    checkParity("Write(1 == \"1\");");
+    checkParity("Write(nil == nil);");
+    checkParity("Write(\"abc\" < \"abd\");");
+    checkParity("Write(1 + 0.5);");
+}
+
+APX_TEST(vm_parity_sqlite) {
+    // DROP TABLE IF EXISTS keeps both engine runs deterministic: the tree run
+    // creates the table, the VM run drops and recreates it.
+    checkParity(
+        "let db = sqlite.open(\"apex3_sqlite_parity.db\");"
+        "sqlite.exec(db, \"DROP TABLE IF EXISTS people\");"
+        "sqlite.exec(db, \"CREATE TABLE people (id INTEGER, name TEXT)\");"
+        "sqlite.exec(db, \"INSERT INTO people VALUES (1, 'Ada')\");"
+        "sqlite.exec(db, \"INSERT INTO people VALUES (2, 'Linus')\");"
+        "let rows = sqlite.query(db, \"SELECT id, name FROM people"
+        " ORDER BY id\");"
+        "Write(len(rows));"
+        "Write(\" header=\"); Write(rows[0][0]);"
+        "Write(\" r1=\"); Write(rows[1][1]);"
+        "Write(\" r2=\"); Write(rows[2][0]);"
+        "Write(\" hasVersion=\"); Write(sqlite.version() != \"\");"
+        "sqlite.close(db);"
+        "Write(\" closed\");");
+    std::remove("apex3_sqlite_parity.db");
+}
+
+APX_TEST(vm_parity_sqlite_errors) {
+    // Error messages must be byte-identical across both engines.
+    std::remove("apex3_sqlite_err.db");
+    checkParity(
+        "let db = sqlite.open(\"apex3_sqlite_err.db\");"
+        "sqlite.exec(db, \"SELEC broken\");");
+    std::remove("apex3_sqlite_err.db");
+    checkParity("sqlite.close(99);");
+    checkParity("sqlite.open(123);");
+    checkParity("let db = sqlite.open(\"apex3_sqlite_err.db\");"
+                "sqlite.exec(db, 5);");
+    std::remove("apex3_sqlite_err.db");
+}
+
+APX_TEST(vm_parity_control_flow) {
+    checkParity(
+        "let x = 10; if (x > 5) { Write(\"big\"); } else { Write(\"small\"); }");
+    checkParity("let i = 0; while (i < 3) { Write(i); i = i + 1; }");
+    checkParity("for (let i = 0; i < 3; i = i + 1) { Write(i); }");
+    checkParity("let x = 1; { let x = 2; Write(x); } Write(x);");
+}
+
+APX_TEST(vm_parity_functions) {
+    checkParity("fn add(a, b) { return a + b; } Write(add(2, 3));");
+    checkParity(
+        "fn makeN() { let n = 7; fn get() { return n; } return get; } "
+        "Write(makeN()());");
+    checkParity(
+        "fn make() { let i = 0; fn bump() { i = i + 1; return i; } "
+        "return bump; } let c = make(); Write(c()); Write(c());");
+    checkParity("fn fact(n) { if (n <= 1) { return 1; } "
+                "return n * fact(n - 1); } Write(fact(5));");
+    checkParity("fn f() { return; } Write(f());");
+    checkParity(
+        "fn outer() { fn inner() { return \"ok\"; } return inner; } "
+        "Write(outer()());");
+}
+
+APX_TEST(vm_parity_try_catch_throw) {
+    checkParity("try { throw \"boom\"; } catch (e) { Write(e); }");
+    checkParity("try { Write(\"ok\"); } catch (e) { Write(\"no\"); }");
+    checkParity("try { let x = nil; let y = x.f; } catch (e) { Write(\"err\"); }");
+    checkParity("try { throw 42; } catch (e) { Write(e + 1); }");
+    checkParity(
+        "fn f() { try { throw \"inner\"; } catch (e) { return e; } } "
+        "Write(f());");
+    checkParity(
+        "try { throw \"a\"; } catch (e) { Write(e); } "
+        "try { throw \"b\"; } catch (e) { Write(e); }");
+}
+
+APX_TEST(vm_parity_escape) {
+    checkParity("Write(esc(\"<b>\"));");
+    checkParity("Write(esc(\"&\"));");
+    checkParity("Write(esc(\"\\\"\"));");
+    checkParity("Write(esc(\"a<b>c&d\"));");
+    checkParity("let s = \"<i>\"; Write(esc(s));");
+    checkParity("Write(esc(42));");
+}
+
+APX_TEST(vm_parity_cookie_session) {
+    checkParity("Write(cookie(\"missing\"));");
+    checkParity("Write(session(\"missing\"));");
+    checkParity("setCookie(\"a\", \"1\"); Write(\"ok\");");
+    checkParity("setSession(\"k\", \"v\"); Write(session(\"k\"));");
+    checkParity("destroySession(); Write(\"ok\");");
+}
+
+APX_TEST(vm_parity_arrays_and_strings) {
+    checkParity("let a = [1, 2, 3]; a[1] = 9; Write(a[0] + a[1]);");
+    checkParity("let a = [1, 2]; Write(len(a));");
+    checkParity("let a = [[1, 2]]; let inner = a[0]; Write(inner[1]);");
+    checkParity("Write(len(\"abc\"));");
+    checkParity("Write(str(42) + \"!\");");
+    checkParity("Write(int(\"42\") + 1);");
+    checkParity("Write(\"a\" + 1 + true);");
+}
+
+APX_TEST(vm_parity_classes) {
+    checkParity(
+        "class P { fn __construct(x) { this.x = x; } fn get() { return this.x; } } "
+        "let p = new P(5); Write(p.get());");
+    checkParity(
+        "class A { fn hi() { return \"A\"; } } "
+        "class B extends A { fn extra() { return \"!\"; } } "
+        "Write(new B().hi() + new B().extra());");
+    checkParity(
+        "class C { fn n() { return 2; } } let c = new C(); "
+        "let f = c.n; Write(f());");
+    checkParity(
+        "class Point { fn __construct(x, y) { this.x = x; this.y = y; } "
+        "fn sum() { return this.x + this.y; } } "
+        "let p = new Point(1, 2); p.x = 10; Write(p.sum());");
+    checkParity(
+        "class NoCtor { fn val() { return 3; } } "
+        "Write(new NoCtor().val());");
+    checkParity(
+        "class A { fn who() { return \"A\"; } } "
+        "class B extends A { } Write(new B().who());");
+}
+
+APX_TEST(vm_parity_import) {
+    ImportResolver resolver = [](const std::string& path, std::string& content,
+                                 std::string& resolved,
+                                 std::string& msg) -> bool {
+        if (path == "greeter.apx3") {
+            content = "fn hello() { return \"hi\"; }";
+            resolved = "greeter.apx3";
+            return true;
+        }
+        msg = "module not found";
+        return false;
+    };
+    checkParity("import \"greeter.apx3\"; Write(hello());", resolver);
+}
+
+APX_TEST(vm_runtime_error_recovers_per_statement) {
+    Diagnostics diagnostics;
+    std::string out =
+        runVm("Write(undefinedVar); Write(1);", diagnostics);
+    APX_CHECK_EQ(out, std::string("1"));
+    APX_CHECK(diagnostics.hasErrors());
+    APX_CHECK_EQ(diagnostics.items()[0].message,
+                 std::string("undefined variable 'undefinedVar'"));
+    checkParity("Write(undefinedVar); Write(1);");
+}
+
+APX_TEST(vm_compile_error_reports_without_crash) {
+    Diagnostics diagnostics;
+    std::string out = runVm("1 = 2;", diagnostics);
+    APX_CHECK_EQ(out, std::string(""));
+    APX_CHECK(diagnostics.hasErrors());
+    checkParity("1 = 2;");
+}
+
+APX_TEST(vm_parity_runtime_messages) {
+    checkParity("Write(nil + 1);");
+    checkParity("Write(\"a\" - 1);");
+    checkParity("Write(1 / 0);");
+    checkParity("Write(nope());");
+}
+
+APX_TEST(vm_import_runs_module_once) {
+    ImportResolver resolver = [](const std::string& path, std::string& content,
+                                 std::string& resolved,
+                                 std::string& msg) -> bool {
+        if (path == "side.apx3") {
+            content = "Write(\"load\"); fn ping() { return 1; }";
+            resolved = "side.apx3";
+            return true;
+        }
+        msg = "module not found";
+        return false;
+    };
+    checkParity("import \"side.apx3\"; import \"side.apx3\"; "
+                "Write(ping());",
+                resolver);
+}
+
+APX_TEST(vm_gc_auto_keeps_heap_bounded) {
+    std::string code =
+        "let i = 0; while (i < 3000) { let s = \"item\" + i; i = i + 1; }";
+    Source source("mem.apex3", code);
+    Diagnostics diagnostics;
+    std::ostringstream out;
+    Vm vm(source, diagnostics, out);
+    runProgram(NULL, &vm, source, diagnostics);
+    APX_CHECK_EQ(diagnostics.count(), static_cast<std::size_t>(0));
+    APX_CHECK(vm.heapObjectCount() < 1500);
+}
+
+APX_TEST(vm_gc_manual_reclaims_garbage) {
+    std::string code =
+        "let i = 0; while (i < 300) { let s = \"item\" + i; i = i + 1; }";
+    Source source("mem.apex3", code);
+    Diagnostics diagnostics;
+    std::ostringstream out;
+    Vm vm(source, diagnostics, out);
+    runProgram(NULL, &vm, source, diagnostics);
+    APX_CHECK_EQ(diagnostics.count(), static_cast<std::size_t>(0));
+    std::size_t peak = vm.heapObjectCount();
+    std::size_t freed = vm.collectGarbage();
+    APX_CHECK(peak > 350);
+    APX_CHECK(freed > 100);
+    APX_CHECK_EQ(vm.heapObjectCount(), peak - freed);
+}
+
+APX_TEST(vm_gc_keeps_globals_and_closures_alive) {
+    std::string defCode =
+        "fn add(a, b) { return a + b; } "
+        "fn makeN() { let n = 7; fn get() { return n; } return get; } "
+        "let g = makeN();";
+    Source defSource("def.apex3", defCode);
+    Diagnostics diagnostics;
+    std::ostringstream out;
+    Vm vm(defSource, diagnostics, out);
+    runProgram(NULL, &vm, defSource, diagnostics);
+    APX_CHECK_EQ(diagnostics.count(), static_cast<std::size_t>(0));
+    vm.collectGarbage();
+    vm.collectGarbage();
+    Source useSource("use.apex3", "Write(add(2, 3)); Write(g());");
+    runProgram(NULL, &vm, useSource, diagnostics);
+    APX_CHECK_EQ(out.str(), std::string("57"));
+    APX_CHECK_EQ(diagnostics.count(), static_cast<std::size_t>(0));
+}
+
+APX_TEST(vm_gc_native_reports_freed_count) {
+    Diagnostics diagnostics;
+    std::string out =
+        runVm("let i = 0; while (i < 200) { let s = \"t\" + i; i = i + 1; } "
+              "Write(gc() >= 0);",
+              diagnostics);
+    APX_CHECK_EQ(out, std::string("true"));
+    APX_CHECK_EQ(diagnostics.count(), static_cast<std::size_t>(0));
+}
+
+APX_TEST(vm_stdlib_string) {
+    Diagnostics diagnostics;
+    APX_CHECK_EQ(runVm("Write(string.upper(\"ab\"));", diagnostics),
+                 std::string("AB"));
+    APX_CHECK_EQ(runVm("Write(string.lower(\"AB\"));", diagnostics),
+                 std::string("ab"));
+    APX_CHECK_EQ(runVm("Write(string.trim(\"  hi  \"));", diagnostics),
+                 std::string("hi"));
+    APX_CHECK_EQ(runVm("Write(string.replace(\"a-b\", \"-\", \"+\"));",
+                       diagnostics),
+                 std::string("a+b"));
+    APX_CHECK_EQ(
+        runVm("Write(string.join(string.split(\"a,b,c\", \",\"), \"|\"));",
+              diagnostics),
+        std::string("a|b|c"));
+    APX_CHECK_EQ(runVm("Write(string.slice(\"hello\", 1, 2));", diagnostics),
+                 std::string("el"));
+    APX_CHECK_EQ(runVm("Write(string.indexOf(\"hello\", \"ll\"));", diagnostics),
+                 std::string("2"));
+    APX_CHECK_EQ(diagnostics.count(), static_cast<std::size_t>(0));
+}
+
+APX_TEST(vm_stdlib_array) {
+    Diagnostics diagnostics;
+    APX_CHECK_EQ(
+        runVm("let a = [3, 1, 2]; array.sort(a); "
+              "Write(a[0] + a[1] + a[2]);",
+              diagnostics),
+        std::string("6"));
+    APX_CHECK_EQ(runVm("let a = []; array.push(a, 7); array.push(a, 8); "
+                       "Write(a[0] + \",\" + a[1]);",
+                       diagnostics),
+                 std::string("7,8"));
+    APX_CHECK_EQ(runVm("let a = [1, 2]; Write(array.pop(a));", diagnostics),
+                 std::string("2"));
+    APX_CHECK_EQ(runVm("Write(array.indexOf([4, 5], 5));", diagnostics),
+                 std::string("1"));
+    APX_CHECK_EQ(diagnostics.count(), static_cast<std::size_t>(0));
+}
+
+APX_TEST(vm_stdlib_math) {
+    Diagnostics diagnostics;
+    APX_CHECK_EQ(runVm("Write(math.floor(2.7));", diagnostics),
+                 std::string("2"));
+    APX_CHECK_EQ(runVm("Write(math.round(2.5));", diagnostics),
+                 std::string("3"));
+    APX_CHECK_EQ(runVm("Write(math.min(3, 1, 2));", diagnostics),
+                 std::string("1"));
+    APX_CHECK_EQ(runVm("Write(math.max(3, 9, 4));", diagnostics),
+                 std::string("9"));
+    APX_CHECK_EQ(runVm("Write(math.pow(2, 10));", diagnostics),
+                 std::string("1024"));
+    APX_CHECK_EQ(runVm("Write(math.abs(-4));", diagnostics),
+                 std::string("4"));
+    APX_CHECK_EQ(diagnostics.count(), static_cast<std::size_t>(0));
+}
+
+APX_TEST(vm_stdlib_json) {
+    Diagnostics diagnostics;
+    APX_CHECK_EQ(runVm("Write(json.stringify([1, \"x\", true, nil]));",
+                       diagnostics),
+                 std::string("[1,\"x\",true,null]"));
+    APX_CHECK_EQ(
+        runVm("Write(json.stringify(json.parse(\"{\\\"a\\\":1}\")));",
+              diagnostics),
+        std::string("[[\"a\",1]]"));
+    APX_CHECK_EQ(diagnostics.count(), static_cast<std::size_t>(0));
+}
+
+APX_TEST(vm_stdlib_time_roundtrip) {
+    Diagnostics diagnostics;
+    APX_CHECK_EQ(
+        runVm("Write(time.format(time.parse(\"2021-02-15 10:00:00\"), "
+              "\"%Y-%m-%d %H:%M:%S\"));",
+              diagnostics),
+        std::string("2021-02-15 10:00:00"));
+    APX_CHECK_EQ(diagnostics.count(), static_cast<std::size_t>(0));
+}
+
+APX_TEST(vm_http_get_failure_reports_error) {
+    Diagnostics diagnostics;
+    std::string out =
+        runVm("Write(http.get(\"not-a-url\"));", diagnostics);
+    APX_CHECK_EQ(out, std::string(""));
+    APX_CHECK(diagnostics.hasErrors());
+}
+
+APX_TEST(vm_apex3_info_simple_data) {
+    Diagnostics vmDiag;
+    APX_CHECK_EQ(runVm("Write(Apex3.Info(\"version\"));", vmDiag),
+                 std::string("0.1.0"));
+    APX_CHECK_EQ(vmDiag.count(), static_cast<std::size_t>(0));
+    Diagnostics treeDiag;
+    APX_CHECK_EQ(runTree("Write(Apex3.Info(\"version\"));", treeDiag),
+                 std::string("0.1.0"));
+    APX_CHECK_EQ(treeDiag.count(), static_cast<std::size_t>(0));
+}
+
+APX_TEST(vm_apex3_info_parity) {
+    checkParity("Write(Apex3.Info(\"version\"));");
+    checkParity("Write(Apex3.Info(\"platform\"));");
+    checkParity("Write(Apex3.Info(\"errors\"));");
+    checkParity("Write(Apex3.Info(\"uptime\") >= 0);");
+    checkParity("Write(Apex3.Info(\"missing\") == nil);");
+    checkParity("Write(Apex3.Info(\"a\", \"b\"));");
+    checkParity(
+        "let info = Apex3.Info(); Write(info[0][0] + \"=\" + info[0][1]);");
+}
+
+APX_TEST(vm_apex3_info_html_page) {
+    Diagnostics vmDiag;
+    std::string vmOut = runVm("Write(Apex3.Info());", vmDiag);
+    APX_CHECK(vmOut.find("<!DOCTYPE html>") != std::string::npos);
+    APX_CHECK(vmOut.find("Apex3 Runtime Info") != std::string::npos);
+    APX_CHECK(vmOut.find("0.1.0") != std::string::npos);
+    APX_CHECK(vmOut.find("vm") != std::string::npos);
+    APX_CHECK_EQ(vmDiag.count(), static_cast<std::size_t>(0));
+    Diagnostics treeDiag;
+    std::string treeOut = runTree("Write(Apex3.Info());", treeDiag);
+    APX_CHECK(treeOut.find("Apex3 Runtime Info") != std::string::npos);
+    APX_CHECK(treeOut.find("0.1.0") != std::string::npos);
+    APX_CHECK(treeOut.find("tree") != std::string::npos);
+    APX_CHECK_EQ(treeDiag.count(), static_cast<std::size_t>(0));
+}
+
+APX_TEST(vm_apex3_info_echo_html) {
+    Diagnostics diagnostics;
+    std::ostringstream out;
+    Source source("info.apex3", "<apex3= Apex3.Info() >");
+    TemplateScanner scanner(source, diagnostics);
+    std::vector<TemplateSegment> segments = scanner.scan();
+    Renderer renderer(source, diagnostics, out, ImportResolver(), NULL,
+                      Engine::Bytecode);
+    renderer.render(segments);
+    APX_CHECK(out.str().find("Apex3 Runtime Info") != std::string::npos);
+    APX_CHECK(out.str().find("0.1.0") != std::string::npos);
+    APX_CHECK_EQ(diagnostics.count(), static_cast<std::size_t>(0));
+}
+
+APX_TEST(vm_config_engine_flag) {
+    Config config = Config::defaults();
+    APX_CHECK(config.vm.enabled);
+
+    Config loaded;
+    std::string error;
+    APX_CHECK(loaded.loadString(
+        "<config><vm enabled=\"false\"/></config>", error));
+    APX_CHECK(!loaded.vm.enabled);
+
+    Config forced;
+    APX_CHECK(forced.loadString("<config><vm enabled=\"true\"/></config>",
+                                error));
+    APX_CHECK(forced.vm.enabled);
+}
+
+APX_TEST(vm_renderer_engine_bytecode) {
+    std::string text = "Hello <apex3= 1 + 1 > <apex3>Write(\"!\");</apex3>";
+    Source source("mem.apex3", text);
+    Diagnostics diagnostics;
+    std::ostringstream out;
+    TemplateScanner scanner(source, diagnostics);
+    std::vector<TemplateSegment> segments = scanner.scan();
+    Renderer renderer(source, diagnostics, out, ImportResolver(), NULL,
+                      Engine::Bytecode);
+    renderer.render(segments);
+    APX_CHECK_EQ(out.str(), std::string("Hello 2 !"));
+    APX_CHECK_EQ(diagnostics.count(), static_cast<std::size_t>(0));
+}
+
+APX_TEST(vm_renderer_engine_tree_still_works) {
+    std::string text = "Hi <apex3= 2 * 4 >";
+    Source source("mem.apex3", text);
+    Diagnostics diagnostics;
+    std::ostringstream out;
+    TemplateScanner scanner(source, diagnostics);
+    std::vector<TemplateSegment> segments = scanner.scan();
+    Renderer renderer(source, diagnostics, out, ImportResolver(), NULL,
+                      Engine::Tree);
+    renderer.render(segments);
+    APX_CHECK_EQ(out.str(), std::string("Hi 8"));
+    APX_CHECK_EQ(diagnostics.count(), static_cast<std::size_t>(0));
+}
+
+APX_TEST(vm_renderer_engine_error_overlay) {
+    std::string text = "A<apex3>Write(undefinedVar);</apex3>B";
+    Source source("mem.apex3", text);
+    Diagnostics diagnostics;
+    std::ostringstream out;
+    TemplateScanner scanner(source, diagnostics);
+    std::vector<TemplateSegment> segments = scanner.scan();
+    Renderer renderer(source, diagnostics, out, ImportResolver(), NULL,
+                      Engine::Bytecode);
+    renderer.render(segments);
+    APX_CHECK_EQ(out.str(), std::string("AB"));
+    APX_CHECK(diagnostics.hasErrors());
+}

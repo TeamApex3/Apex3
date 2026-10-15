@@ -1,0 +1,28 @@
+<!DOCTYPE html>
+<html>
+<head>
+  <title>Merhaba Apex3</title>
+</head>
+<body>
+  <apex3>
+      class User {
+          fn __construct(name) { this.name = name; }
+          fn greet() { return "Merhaba, " + this.name + "!"; }
+      }
+      let user = new User("Ali");
+  </apex3>
+
+  <h1><apex3= user.greet() ></h1>
+
+  <ul>
+  <apex3>
+      let langs = ["Apex3", "C", "C++"];
+      for (let i = 0; i < len(langs); i = i + 1) {
+          Write("<li>" + langs[i] + "</li>");
+      }
+  </apex3>
+  </ul>
+
+  <p>Simdi: <apex3= now() ></p>
+</body>
+</html>

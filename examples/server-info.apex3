@@ -1,0 +1,64 @@
+<!DOCTYPE html>
+<html>
+<head>
+  <meta charset="utf-8">
+  <title>Apex3 - Server Info örnekleri</title>
+  <style>
+    body { font-family: Arial, sans-serif; max-width: 760px; margin: 40px auto; color: #222; }
+    h1 { color: #ff751f; }
+    h2 { margin-top: 32px; border-bottom: 1px solid #ddd; padding-bottom: 4px; }
+    code { background: #f4f4f4; padding: 2px 6px; border-radius: 3px; }
+    table { border-collapse: collapse; width: 100%; margin-top: 8px; }
+    th, td { border: 1px solid #ddd; padding: 6px 10px; text-align: left; }
+    th { background: #fff0e6; }
+    .note { color: #666; font-size: 14px; }
+  </style>
+</head>
+<body>
+  <h1>Apex3 Server Info örnekleri</h1>
+
+  <h2>1. Tek anahtar — basit veri</h2>
+  <p class="note">Her anahtar düz metin veya int döner; HTML değil.</p>
+  <table>
+    <tr><th>Anahtar</th><th>Değer</th></tr>
+    <tr><td>version</td><td><code><apex3= Apex3.Info("version") ></code></td></tr>
+    <tr><td>engine</td><td><code><apex3= Apex3.Info("engine") ></code></td></tr>
+    <tr><td>platform</td><td><code><apex3= Apex3.Info("platform") ></code></td></tr>
+    <tr><td>uptime</td><td><code><apex3= str(Apex3.Info("uptime")) ></code> saniye</td></tr>
+    <tr><td>errors</td><td><code><apex3= Apex3.Info("errors") ></code></td></tr>
+    <tr><td>request</td><td><code><apex3= Apex3.Info("request") ></code></td></tr>
+  </table>
+
+  <h2>2. Koşullu kullanım</h2>
+  <apex3>
+      let engine = Apex3.Info("engine");
+      if (engine == "vm") {
+          Write("<p>Bu sayfa <b>bytecode VM</b> ile çalıştırılıyor (hızlı).</p>");
+      } else {
+          Write("<p>Bu sayfa <b>ağaç yürütmeci</b> ile çalıştırılıyor (--tree).</p>");
+      }
+  </apex3>
+
+  <h2>3. Atanabilir dizi — satır satır erişim</h2>
+  <p class="note"><code>Info()</code> argümansız çağrıldığında işaretli bir dizi
+  döner; <code>info[0]</code> ilk satır <code>[anahtar, değer]</code> çiftidir.</p>
+  <apex3>
+      let info = Apex3.Info();
+      Write("<p>İlk satır: <code>" + info[0][0] + " = " + info[0][1] + "</code></p>");
+      Write("<p>Toplam " + str(len(info)) + " bilgi satırı var.</p>");
+  </apex3>
+
+  <h2>4. Tam ekran bilgi sayfası</h2>
+  <p class="note">Aşağıdaki bağlantı, sunucunun kendi ürettiği tam ekran
+  "Apex3 Runtime Info" sayfasını açar (yeni sekme):</p>
+  <p><a href="info-page.apex3" target="_blank">info-page.apex3 → Apex3.Info()</a></p>
+
+  <h2>5. Hata sayfasını dene</h2>
+  <p class="note">Bilinçli bir hata içeren sayfa — tam ekran hata sayfası
+  (kaynak satır + imleç + 2sn otomatik yenileme) görürsünüz:</p>
+  <p><a href="broken.apex3" target="_blank">broken.apex3 → Runtime Error</a></p>
+
+  <hr>
+  <p class="note">Sayfa yenilendiğinde uptime/errors değerleri değişir.</p>
+</body>
+</html>

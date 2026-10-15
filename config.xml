@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<config>
+  <server host="127.0.0.1" port="8080" root="./examples"/>
+  <errors mode="report" overlay="true"/>
+  <extensions list=".apex3,.apx3"/>
+
+  <!-- Ornek bagimliliklar. Registry tanimliysa apex3 -i ile kurulur. -->
+  <dependencies>
+    <!-- <package name="@Apex3/http-router" version="1.2.0"/> -->
+    <!-- <package name="json" version="latest"/> -->
+  </dependencies>
+
+  <packages>
+    <!-- <registry url="https://example.com/apex3/index.xml"/> -->
+    <install-dir>apex3_packages</install-dir>
+  </packages>
+</config>

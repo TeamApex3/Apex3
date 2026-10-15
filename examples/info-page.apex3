@@ -1,0 +1,3 @@
+<apex3>
+    Write(Apex3.Info());
+</apex3>

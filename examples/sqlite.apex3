@@ -1,0 +1,43 @@
+<!DOCTYPE html>
+<html>
+<head>
+  <title>Apex3 sqlite</title>
+</head>
+<body>
+  <apex3>
+      // A tiny contact list stored in a local SQLite database.
+      // sqlite.open() returns a handle; pass it to the other calls.
+      let db = sqlite.open("contacts.db");
+
+      sqlite.exec(db, "CREATE TABLE IF NOT EXISTS contacts (" +
+                      "id INTEGER PRIMARY KEY, name TEXT, email TEXT)");
+      sqlite.exec(db, "DELETE FROM contacts");
+      sqlite.exec(db, "INSERT INTO contacts (name, email) VALUES " +
+                      "('Ada', 'ada@example.com'), " +
+                      "('Linus', 'linus@example.com')");
+
+      // query() returns an array of rows; the first row is the header.
+      let rows = sqlite.query(db, "SELECT id, name, email FROM contacts" +
+                                  " ORDER BY id");
+  </apex3>
+
+  <h1>Contacts</h1>
+  <table border="1" cellpadding="6">
+    <apex3>
+        for (let r = 0; r < len(rows); r = r + 1) {
+            Write("<tr>");
+            for (let c = 0; c < len(rows[r]); c = c + 1) {
+                Write("<td>" + rows[r][c] + "</td>");
+            }
+            Write("</tr>");
+        }
+    </apex3>
+  </table>
+
+  <p>SQLite version: <apex3= sqlite.version() ></p>
+
+  <apex3>
+      sqlite.close(db);
+  </apex3>
+</body>
+</html>

@@ -1,0 +1,5 @@
+<h1>Bozuk sablon</h1>
+<apex3>
+    let x = 1;
+    Write(x);
+<!-- kapanis etiketi eksik; canli runtime bunu raporlar ama ayakta kalir -->
