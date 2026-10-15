@@ -53,6 +53,25 @@ APX_TEST(parser_parentheses) {
     APX_CHECK_EQ(dump(program), std::string("(* (+ 1 2) 3)"));
 }
 
+APX_TEST(parser_compound_assignment_desugars) {
+    Diagnostics diagnostics;
+    std::vector<StmtPtr> program =
+        parseCode("x += 3; a[0] -= 1; c.n *= 2; y /= 4; z %= 5;", diagnostics);
+    APX_CHECK_EQ(diagnostics.count(), static_cast<std::size_t>(0));
+    APX_CHECK_EQ(dump(program),
+                 std::string("(= x (+ x 3))\n"
+                             "(= (index a 0) (- (index a 0) 1))\n"
+                             "(= (get c n) (* (get c n) 2))\n"
+                             "(= y (/ y 4))\n"
+                             "(= z (% z 5))"));
+}
+
+APX_TEST(parser_compound_assignment_invalid_target) {
+    Diagnostics diagnostics;
+    parseCode("1 += 2;", diagnostics);
+    APX_CHECK(diagnostics.hasErrors());
+}
+
 APX_TEST(parser_right_associative_assignment) {
     Diagnostics diagnostics;
     std::vector<StmtPtr> program = parseCode("x = y = 5;", diagnostics);

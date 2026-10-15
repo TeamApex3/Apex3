@@ -48,6 +48,11 @@ const char* tokenTypeName(TokenType type) {
     case TokenType::Slash: return "/";
     case TokenType::Percent: return "%";
     case TokenType::Assign: return "=";
+    case TokenType::PlusAssign: return "+=";
+    case TokenType::MinusAssign: return "-=";
+    case TokenType::StarAssign: return "*=";
+    case TokenType::SlashAssign: return "/=";
+    case TokenType::PercentAssign: return "%=";
     case TokenType::EqualEqual: return "==";
     case TokenType::BangEqual: return "!=";
     case TokenType::Less: return "<";
@@ -214,10 +219,22 @@ void Lexer::scanToken() {
     case ',': add(TokenType::Comma, start, pos_); return;
     case '.': add(TokenType::Dot, start, pos_); return;
     case ';': add(TokenType::Semicolon, start, pos_); return;
-    case '+': add(TokenType::Plus, start, pos_); return;
-    case '-': add(TokenType::Minus, start, pos_); return;
-    case '*': add(TokenType::Star, start, pos_); return;
-    case '%': add(TokenType::Percent, start, pos_); return;
+    case '+':
+        if (match('=')) { add(TokenType::PlusAssign, start, pos_); return; }
+        add(TokenType::Plus, start, pos_);
+        return;
+    case '-':
+        if (match('=')) { add(TokenType::MinusAssign, start, pos_); return; }
+        add(TokenType::Minus, start, pos_);
+        return;
+    case '*':
+        if (match('=')) { add(TokenType::StarAssign, start, pos_); return; }
+        add(TokenType::Star, start, pos_);
+        return;
+    case '%':
+        if (match('=')) { add(TokenType::PercentAssign, start, pos_); return; }
+        add(TokenType::Percent, start, pos_);
+        return;
 
     case '/':
         if (match('/')) {
@@ -228,6 +245,7 @@ void Lexer::scanToken() {
             blockComment(start);
             return;
         }
+        if (match('=')) { add(TokenType::SlashAssign, start, pos_); return; }
         add(TokenType::Slash, start, pos_);
         return;
 

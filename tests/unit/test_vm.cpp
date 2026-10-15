@@ -512,6 +512,26 @@ APX_TEST(vm_parity_http_verbs) {
     checkParity("http.request(\"GET\", \"file:///c:/x\");");
 }
 
+APX_TEST(vm_parity_compound_assignment) {
+    // `x op= v` parses as `x = x + v`, so both engines share one AST path;
+    // runTree's exact-output check pins the real semantics.
+    const char* code =
+        "let x = 5; x += 3;"
+        "let s = \"n=\"; s += x;"
+        "let a = [1, 2]; a[0] *= 10;"
+        "class C { } let c = new C(); c.n = 2; c.n += 5;"
+        "Write(s); Write(\"|\"); Write(a[0]); Write(\"|\"); Write(c.n);"
+        " Write(\"|\"); Write(x % 7); Write(\"|\"); x -= 3; Write(x);";
+    Diagnostics diag;
+    APX_CHECK_EQ(runTree(code, diag), std::string("n=8|10|7|1|5"));
+    APX_CHECK_EQ(diag.count(), static_cast<std::size_t>(0));
+    checkParity(code);
+    checkParity("let x = 8; x /= 2; Write(x);");
+    checkParity("let x = 7; x %= 4; Write(x);");
+    checkParity("let i = 0; i += 1 + 2 * 3; Write(i);");
+    checkParity("1 += 2;"); // parse error parity (invalid assignment target)
+}
+
 APX_TEST(vm_apex3_info_simple_data) {
     Diagnostics vmDiag;
     APX_CHECK_EQ(runVm("Write(Apex3.Info(\"version\"));", vmDiag),

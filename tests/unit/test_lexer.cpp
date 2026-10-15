@@ -45,6 +45,20 @@ APX_TEST(lexer_float_literal) {
     APX_CHECK_EQ(tokens[0].number, 3.5);
 }
 
+APX_TEST(lexer_compound_assignment_tokens) {
+    Diagnostics diagnostics;
+    std::vector<Token> tokens =
+        lex("x += 1; y -= 2; z *= 3; w /= 4; v %= 5;", diagnostics);
+    APX_CHECK_EQ(diagnostics.count(), static_cast<std::size_t>(0));
+    APX_CHECK(tokens[1].type == TokenType::PlusAssign);
+    APX_CHECK_EQ(tokens[1].lexeme, std::string("+="));
+    APX_CHECK(tokens[5].type == TokenType::MinusAssign);
+    APX_CHECK(tokens[9].type == TokenType::StarAssign);
+    APX_CHECK(tokens[13].type == TokenType::SlashAssign);
+    APX_CHECK(tokens[17].type == TokenType::PercentAssign);
+    APX_CHECK_EQ(tokens[17].lexeme, std::string("%="));
+}
+
 APX_TEST(lexer_string_escapes) {
     Diagnostics diagnostics;
     std::vector<Token> tokens = lex("\"a\\nb\\t\\\"c\\\"\"", diagnostics);

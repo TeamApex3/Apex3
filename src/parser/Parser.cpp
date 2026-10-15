@@ -360,14 +360,113 @@ ExprPtr Parser::parseSingleExpression() {
 
 ExprPtr Parser::expression() { return assignment(); }
 
+namespace {
+
+bool isAssignableTarget(const Expr* expr) {
+    return dynamic_cast<const VariableExpr*>(expr) != NULL ||
+           dynamic_cast<const GetExpr*>(expr) != NULL ||
+           dynamic_cast<const IndexExpr*>(expr) != NULL;
+}
+
+// Deep-clones any expression subtree. Compound assignment (`x op= v`) desugars
+// to `x = x + v`, which needs the target twice; cloning keeps both engines on
+// the identical AST, so evaluation order (including a repeated index/object
+// subexpression) stays byte-identical between them.
+ExprPtr cloneExpr(const Expr& e) {
+    if (const LiteralExpr* v = dynamic_cast<const LiteralExpr*>(&e)) {
+        std::unique_ptr<LiteralExpr> n(new LiteralExpr());
+        n->kind = v->kind;
+        n->boolValue = v->boolValue;
+        n->intValue = v->intValue;
+        n->floatValue = v->floatValue;
+        n->stringValue = v->stringValue;
+        n->span = v->span;
+        return std::move(n);
+    }
+    if (const VariableExpr* v = dynamic_cast<const VariableExpr*>(&e)) {
+        std::unique_ptr<VariableExpr> n(new VariableExpr());
+        n->name = v->name;
+        n->span = v->span;
+        return std::move(n);
+    }
+    if (const ThisExpr* v = dynamic_cast<const ThisExpr*>(&e)) {
+        std::unique_ptr<ThisExpr> n(new ThisExpr());
+        n->span = v->span;
+        return std::move(n);
+    }
+    if (const BinaryExpr* v = dynamic_cast<const BinaryExpr*>(&e)) {
+        std::unique_ptr<BinaryExpr> n(new BinaryExpr());
+        n->op = v->op;
+        n->left = cloneExpr(*v->left);
+        n->right = cloneExpr(*v->right);
+        n->span = v->span;
+        return std::move(n);
+    }
+    if (const UnaryExpr* v = dynamic_cast<const UnaryExpr*>(&e)) {
+        std::unique_ptr<UnaryExpr> n(new UnaryExpr());
+        n->op = v->op;
+        n->operand = cloneExpr(*v->operand);
+        n->span = v->span;
+        return std::move(n);
+    }
+    if (const CallExpr* v = dynamic_cast<const CallExpr*>(&e)) {
+        std::unique_ptr<CallExpr> n(new CallExpr());
+        n->callee = cloneExpr(*v->callee);
+        for (std::size_t i = 0; i < v->arguments.size(); ++i) {
+            n->arguments.push_back(cloneExpr(*v->arguments[i]));
+        }
+        n->span = v->span;
+        return std::move(n);
+    }
+    if (const GetExpr* v = dynamic_cast<const GetExpr*>(&e)) {
+        std::unique_ptr<GetExpr> n(new GetExpr());
+        n->name = v->name;
+        n->object = cloneExpr(*v->object);
+        n->span = v->span;
+        return std::move(n);
+    }
+    if (const IndexExpr* v = dynamic_cast<const IndexExpr*>(&e)) {
+        std::unique_ptr<IndexExpr> n(new IndexExpr());
+        n->object = cloneExpr(*v->object);
+        n->index = cloneExpr(*v->index);
+        n->span = v->span;
+        return std::move(n);
+    }
+    if (const ArrayExpr* v = dynamic_cast<const ArrayExpr*>(&e)) {
+        std::unique_ptr<ArrayExpr> n(new ArrayExpr());
+        for (std::size_t i = 0; i < v->elements.size(); ++i) {
+            n->elements.push_back(cloneExpr(*v->elements[i]));
+        }
+        n->span = v->span;
+        return std::move(n);
+    }
+    if (const NewExpr* v = dynamic_cast<const NewExpr*>(&e)) {
+        std::unique_ptr<NewExpr> n(new NewExpr());
+        n->className = v->className;
+        for (std::size_t i = 0; i < v->arguments.size(); ++i) {
+            n->arguments.push_back(cloneExpr(*v->arguments[i]));
+        }
+        n->span = v->span;
+        return std::move(n);
+    }
+    if (const AssignExpr* v = dynamic_cast<const AssignExpr*>(&e)) {
+        std::unique_ptr<AssignExpr> n(new AssignExpr());
+        n->target = cloneExpr(*v->target);
+        n->value = cloneExpr(*v->value);
+        n->span = v->span;
+        return std::move(n);
+    }
+    return ExprPtr();
+}
+
+} // namespace
+
 ExprPtr Parser::assignment() {
     ExprPtr expr = logicalOr();
     if (match(TokenType::Assign)) {
         Token equals = previous();
         ExprPtr value = assignment();
-        if (dynamic_cast<VariableExpr*>(expr.get()) ||
-            dynamic_cast<GetExpr*>(expr.get()) ||
-            dynamic_cast<IndexExpr*>(expr.get())) {
+        if (isAssignableTarget(expr.get())) {
             std::unique_ptr<AssignExpr> node(new AssignExpr());
             node->span = Span::merge(expr->span, value->span);
             node->target = std::move(expr);
@@ -375,6 +474,33 @@ ExprPtr Parser::assignment() {
             return std::move(node);
         }
         error(equals, "invalid assignment target");
+    }
+    // Compound assignment: `x op= v` parses as the explicit `x = x + v`, so
+    // both engines run it through their ordinary reassignment paths.
+    std::string compoundOp;
+    if (match(TokenType::PlusAssign)) compoundOp = "+";
+    else if (match(TokenType::MinusAssign)) compoundOp = "-";
+    else if (match(TokenType::StarAssign)) compoundOp = "*";
+    else if (match(TokenType::SlashAssign)) compoundOp = "/";
+    else if (match(TokenType::PercentAssign)) compoundOp = "%";
+    if (!compoundOp.empty()) {
+        Token equals = previous();
+        ExprPtr value = assignment();
+        if (!isAssignableTarget(expr.get())) {
+            error(equals, "invalid assignment target");
+        }
+        ExprPtr left = cloneExpr(*expr);
+        if (!left) return expr;
+        std::unique_ptr<BinaryExpr> combined(new BinaryExpr());
+        combined->span = Span::merge(expr->span, value->span);
+        combined->op = compoundOp;
+        combined->left = std::move(left);
+        combined->right = std::move(value);
+        std::unique_ptr<AssignExpr> node(new AssignExpr());
+        node->span = Span::merge(expr->span, combined->span);
+        node->target = std::move(expr);
+        node->value = std::move(combined);
+        return std::move(node);
     }
     return expr;
 }
