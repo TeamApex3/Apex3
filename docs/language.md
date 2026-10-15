@@ -288,7 +288,8 @@ Namespace'ler:
 | `math`    | `abs floor ceil round sign min max pow sqrt random` |
 | `time`    | `now today epoch format parse` |
 | `json`    | `stringify parse` (nesneler `[[anahtar,değer],...]` çift dizisi olarak) |
-| `http`    | `get(url)` → `[durum, gövde]`; ağ hatası çalışma zamanı hatası verir |
+| `http`    | `get(url)`; `post/put/delete(url [, gövde [, başlıklar]])`; `request(yöntem, url [, gövde [, başlıklar]])` → `[durum, gövde]`; ağ/HTTP hatası çalışma zamanı hatası verir (başlıklar: `"Ad: değer"` metin dizisi) |
+| `sqlite`  | `version() open(yol) close(h) exec(h, sql [, params]) query(h, sql [, params]) lastId(h) changes(h) begin(h) commit(h) rollback(h)` — `?` placeholder'ları `params` dizisiyle bağlanır (sql enjeksiyonuna karşı) |
 | `Apex3`   | `Info([anahtar])` — çalışma zamanı bilgisi veya tam ekran bilgi sayfası (bkz. §4.2) |
 
 ### Çekirdek Hata Mesajları (İngilizce, parite testli)

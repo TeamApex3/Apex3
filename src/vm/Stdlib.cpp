@@ -82,6 +82,61 @@ SqliteParam sqliteParamOf(Vm& vm, const VmValue& v, const Span& span,
     return SqliteParam::makeNull(); // unreachable (runtimeError is noreturn)
 }
 
+// Shared implementation of the http.post/put/delete/request natives. Mirror of
+// the tree helper in Interpreter.cpp — argument positions and error text must
+// stay byte-identical between both engines. Returns [status, body].
+VmValue httpCall(Vm& vm, VmValue* args, int argc, const Span& span,
+                 const char* fname, const char* signature, const char* method,
+                 int minArgs, int maxArgs) {
+    std::string name(fname);
+    if (argc < minArgs || argc > maxArgs) {
+        vm.runtimeError(span, signature);
+    }
+    int urlIndex = method ? 0 : 1; // http.request carries the verb in args[0]
+    if (!method && !args[0].isObjKind(VmObject::KString)) {
+        vm.runtimeError(span, name + "() expects a string method");
+    }
+    if (!args[urlIndex].isObjKind(VmObject::KString)) {
+        vm.runtimeError(span, name + "() expects a string URL");
+    }
+    std::string verb =
+        method ? method : static_cast<StringObj*>(args[0].obj)->value;
+    std::string url = static_cast<StringObj*>(args[urlIndex].obj)->value;
+    std::string body;
+    int bodyIndex = urlIndex + 1;
+    if (argc > bodyIndex) {
+        if (!args[bodyIndex].isObjKind(VmObject::KString)) {
+            vm.runtimeError(span, name + "() expects a string body");
+        }
+        body = static_cast<StringObj*>(args[bodyIndex].obj)->value;
+    }
+    std::string headerLines;
+    int headersIndex = bodyIndex + 1;
+    if (argc > headersIndex) {
+        if (!args[headersIndex].isObjKind(VmObject::KArray)) {
+            vm.runtimeError(span, name + "() expects an array of header strings");
+        }
+        ArrayObj* entries = static_cast<ArrayObj*>(args[headersIndex].obj);
+        for (std::size_t i = 0; i < entries->items.size(); ++i) {
+            if (!entries->items[i].isObjKind(VmObject::KString)) {
+                vm.runtimeError(span, name + "() header entries must be strings");
+            }
+            if (i) headerLines += "\r\n";
+            headerLines += static_cast<StringObj*>(entries->items[i].obj)->value;
+        }
+    }
+    HttpResponse response = Http::request(verb, url, body, headerLines);
+    if (!response.ok) {
+        vm.runtimeError(span, name + "() request failed: " + response.error);
+    }
+    ArrayObj* array = vm.newArray();
+    VmValue value = VmValue::makeObj(array);
+    RootGuard guard(vm, value);
+    array->items.push_back(VmValue::makeInt(response.status));
+    array->items.push_back(VmValue::makeObj(vm.newString(response.body)));
+    return value;
+}
+
 std::string jsonEscape(const std::string& text) {
     std::string out;
     out.reserve(text.size() + 8);
@@ -1026,7 +1081,10 @@ void registerHttpNamespace(Vm& vm) {
 
     vm.addNamespaceField(ns, "get", 1, [](Vm& vm, VmValue* args, int,
                                           const Span& span) {
-        const std::string& url = argString(vm, args, 0, "http.get", span);
+        if (!args[0].isObjKind(VmObject::KString)) {
+            vm.runtimeError(span, "http.get() expects a string URL");
+        }
+        const std::string& url = static_cast<StringObj*>(args[0].obj)->value;
         HttpResponse response = Http::get(url);
         if (!response.ok) {
             vm.runtimeError(span,
@@ -1039,6 +1097,34 @@ void registerHttpNamespace(Vm& vm) {
         StringObj* body = vm.newString(response.body);
         array->items.push_back(VmValue::makeObj(body));
         return value;
+    });
+
+    vm.addNamespaceField(ns, "post", -1, [](Vm& vm, VmValue* args, int argc,
+                                            const Span& span) {
+        return httpCall(vm, args, argc, span, "http.post",
+                        "http.post(url [, body [, headers]]) has an invalid signature",
+                        "POST", 1, 3);
+    });
+
+    vm.addNamespaceField(ns, "put", -1, [](Vm& vm, VmValue* args, int argc,
+                                           const Span& span) {
+        return httpCall(vm, args, argc, span, "http.put",
+                        "http.put(url [, body [, headers]]) has an invalid signature",
+                        "PUT", 1, 3);
+    });
+
+    vm.addNamespaceField(ns, "delete", -1, [](Vm& vm, VmValue* args, int argc,
+                                              const Span& span) {
+        return httpCall(vm, args, argc, span, "http.delete",
+                        "http.delete(url [, body [, headers]]) has an invalid signature",
+                        "DELETE", 1, 3);
+    });
+
+    vm.addNamespaceField(ns, "request", -1, [](Vm& vm, VmValue* args, int argc,
+                                               const Span& span) {
+        return httpCall(vm, args, argc, span, "http.request",
+                        "http.request(method, url [, body [, headers]]) has an invalid signature",
+                        NULL, 2, 4);
     });
 
     vm.defineGlobal("http", ns);

@@ -1,6 +1,7 @@
 #include "common/Http.h"
 
 #include <cstdio>
+#include <cstring>
 
 #ifndef WIN32_LEAN_AND_MEAN
 #define WIN32_LEAN_AND_MEAN
@@ -54,7 +55,118 @@ int queryStatus(HINTERNET request) {
     return 0;
 }
 
+// True when the caller already supplied a Content-Type header line.
+bool hasContentType(const std::string& headerLines) {
+    std::string lower;
+    lower.reserve(headerLines.size());
+    for (std::size_t i = 0; i < headerLines.size(); ++i) {
+        char c = headerLines[i];
+        if (c >= 'A' && c <= 'Z') c = static_cast<char>(c + 32);
+        lower.push_back(c);
+    }
+    return lower.find("content-type") != std::string::npos;
+}
+
 } // namespace
+
+HttpResponse Http::request(const std::string& method, const std::string& url,
+                           const std::string& body,
+                           const std::string& headerLines) {
+    HttpResponse response;
+
+    // Split the URL into host/port/path — HttpOpenRequest needs them apart.
+    URL_COMPONENTSA component;
+    std::memset(&component, 0, sizeof(component));
+    component.dwStructSize = sizeof(component);
+    component.dwSchemeLength = -1;
+    component.dwHostNameLength = -1;
+    component.dwUrlPathLength = -1;
+    component.dwExtraInfoLength = -1;
+    if (!InternetCrackUrlA(url.c_str(), static_cast<DWORD>(url.size()), 0,
+                           &component)) {
+        response.error = lastErrorMessage("invalid URL: " + url);
+        return response;
+    }
+    if (component.nScheme != INTERNET_SCHEME_HTTP &&
+        component.nScheme != INTERNET_SCHEME_HTTPS) {
+        response.error = "unsupported URL scheme: " + url;
+        return response;
+    }
+    std::string host;
+    if (component.lpszHostName && component.dwHostNameLength > 0) {
+        host.assign(component.lpszHostName, component.dwHostNameLength);
+    }
+    std::string path;
+    if (component.lpszUrlPath && component.dwUrlPathLength > 0) {
+        path.assign(component.lpszUrlPath, component.dwUrlPathLength);
+    }
+    if (component.lpszExtraInfo && component.dwExtraInfoLength > 0) {
+        path.append(component.lpszExtraInfo, component.dwExtraInfoLength);
+    }
+    if (path.empty()) path = "/";
+
+    InternetHandle internet(InternetOpenA(kUserAgent, INTERNET_OPEN_TYPE_PRECONFIG,
+                                          0, 0, 0));
+    if (!internet.valid()) {
+        response.error = lastErrorMessage("InternetOpen failed");
+        return response;
+    }
+
+    DWORD timeout = 30000;
+    InternetSetOptionA(internet.get(), INTERNET_OPTION_CONNECT_TIMEOUT, &timeout, sizeof(timeout));
+    InternetSetOptionA(internet.get(), INTERNET_OPTION_RECEIVE_TIMEOUT, &timeout, sizeof(timeout));
+
+    InternetHandle connect(InternetConnectA(internet.get(), host.c_str(),
+                                            component.nPort, 0, 0,
+                                            INTERNET_SERVICE_HTTP, 0, 0));
+    if (!connect.valid()) {
+        response.error = lastErrorMessage("cannot connect: " + host);
+        return response;
+    }
+
+    DWORD flags = INTERNET_FLAG_RELOAD | INTERNET_FLAG_NO_CACHE_WRITE |
+                  INTERNET_FLAG_PRAGMA_NOCACHE;
+    InternetHandle requestHandle(HttpOpenRequestA(connect.get(), method.c_str(),
+                                                  path.c_str(), NULL, NULL, NULL,
+                                                  flags, 0));
+    if (!requestHandle.valid()) {
+        response.error = lastErrorMessage("cannot open request: " + url);
+        return response;
+    }
+
+    // Extra headers plus a default Content-Type for bodies (form semantics)
+    // unless the caller already chose one.
+    std::string headers = headerLines;
+    if (!body.empty() && !hasContentType(headers)) {
+        if (!headers.empty()) headers += "\r\n";
+        headers += "Content-Type: application/x-www-form-urlencoded";
+    }
+
+    BOOL sent = HttpSendRequestA(
+        requestHandle.get(), headers.empty() ? NULL : headers.c_str(),
+        headers.empty() ? 0 : static_cast<DWORD>(headers.size()),
+        body.empty() ? NULL : const_cast<char*>(body.data()),
+        body.empty() ? 0 : static_cast<DWORD>(body.size()));
+    if (!sent) {
+        response.error = lastErrorMessage("request send failed: " + url);
+        return response;
+    }
+
+    response.status = queryStatus(requestHandle.get());
+    if (response.status >= 400) {
+        response.error = "HTTP status " + std::to_string(response.status);
+        return response;
+    }
+
+    char buffer[8192];
+    DWORD read = 0;
+    while (InternetReadFile(requestHandle.get(), buffer, sizeof(buffer), &read) && read > 0) {
+        response.body.append(buffer, read);
+    }
+
+    response.ok = true;
+    return response;
+}
 
 HttpResponse Http::get(const std::string& url) {
     HttpResponse response;
@@ -62,7 +174,7 @@ HttpResponse Http::get(const std::string& url) {
     InternetHandle internet(InternetOpenA(kUserAgent, INTERNET_OPEN_TYPE_PRECONFIG,
                                           0, 0, 0));
     if (!internet.valid()) {
-        response.error = lastErrorMessage("InternetOpen basarisiz");
+        response.error = lastErrorMessage("InternetOpen failed");
         return response;
     }
 
@@ -80,7 +192,7 @@ HttpResponse Http::get(const std::string& url) {
 
     response.status = queryStatus(request.get());
     if (response.status >= 400) {
-        response.error = "HTTP durum " + std::to_string(response.status);
+        response.error = "HTTP status " + std::to_string(response.status);
         return response;
     }
 
@@ -99,7 +211,7 @@ bool Http::downloadToFile(const std::string& url, const std::string& destPath,
     InternetHandle internet(InternetOpenA(kUserAgent, INTERNET_OPEN_TYPE_PRECONFIG,
                                           0, 0, 0));
     if (!internet.valid()) {
-        error = lastErrorMessage("InternetOpen basarisiz");
+        error = lastErrorMessage("InternetOpen failed");
         return false;
     }
 
@@ -117,7 +229,7 @@ bool Http::downloadToFile(const std::string& url, const std::string& destPath,
 
     int status = queryStatus(request.get());
     if (status >= 400) {
-        error = "HTTP durum " + std::to_string(status);
+        error = "HTTP status " + std::to_string(status);
         return false;
     }
 

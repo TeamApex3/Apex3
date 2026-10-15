@@ -17,6 +17,16 @@ struct HttpResponse {
 class Http {
 public:
     static HttpResponse get(const std::string& url);
+
+    // Low-level request with an arbitrary HTTP method (GET/POST/PUT/DELETE/...).
+    // `headerLines` holds extra request headers as "Name: value" lines joined
+    // with \r\n (empty when the caller has none). A non-empty `body` is sent
+    // verbatim; a Content-Type is added automatically unless the caller
+    // supplied one.
+    static HttpResponse request(const std::string& method, const std::string& url,
+                                const std::string& body,
+                                const std::string& headerLines);
+
     static bool downloadToFile(const std::string& url, const std::string& destPath,
                                std::string& error);
 };

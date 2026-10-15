@@ -165,6 +165,58 @@ SqliteParam sqliteParamOf(Interpreter& interp, const Value& v,
     return SqliteParam::makeNull(); // unreachable (runtimeError is noreturn)
 }
 
+// Shared implementation of the http.post/put/delete/request natives.
+// `method` NULL means the verb comes from args[0] (http.request); argument
+// positions and signature/type messages are derived from it so both engines
+// stay byte-identical. Returns [status, body].
+Value httpCall(Interpreter& interp, std::vector<Value>& args, const Span& span,
+               const char* fname, const char* signature, const char* method,
+               std::size_t minArgs, std::size_t maxArgs) {
+    std::string name(fname);
+    if (args.size() < minArgs || args.size() > maxArgs) {
+        interp.runtimeError(span, signature);
+    }
+    std::size_t urlIndex = method ? 0 : 1; // http.request carries the verb in args[0]
+    if (!method && args[0].type != Value::Type::String) {
+        interp.runtimeError(span, name + "() expects a string method");
+    }
+    if (args[urlIndex].type != Value::Type::String) {
+        interp.runtimeError(span, name + "() expects a string URL");
+    }
+    std::string body;
+    std::size_t bodyIndex = urlIndex + 1;
+    if (args.size() > bodyIndex) {
+        if (args[bodyIndex].type != Value::Type::String) {
+            interp.runtimeError(span, name + "() expects a string body");
+        }
+        body = *args[bodyIndex].text;
+    }
+    std::string headerLines;
+    std::size_t headersIndex = bodyIndex + 1;
+    if (args.size() > headersIndex) {
+        if (args[headersIndex].type != Value::Type::Array) {
+            interp.runtimeError(span, name + "() expects an array of header strings");
+        }
+        const std::vector<Value>& entries = *args[headersIndex].array;
+        for (std::size_t i = 0; i < entries.size(); ++i) {
+            if (entries[i].type != Value::Type::String) {
+                interp.runtimeError(span, name + "() header entries must be strings");
+            }
+            if (i) headerLines += "\r\n";
+            headerLines += *entries[i].text;
+        }
+    }
+    std::string verb = method ? method : *args[0].text;
+    HttpResponse response = Http::request(verb, *args[urlIndex].text, body, headerLines);
+    if (!response.ok) {
+        interp.runtimeError(span, name + "() request failed: " + response.error);
+    }
+    std::shared_ptr<std::vector<Value>> arr = std::make_shared<std::vector<Value>>();
+    arr->push_back(Value::makeInt(response.status));
+    arr->push_back(Value::makeString(response.body));
+    return Value::makeArray(arr);
+}
+
 } // namespace
 
 // ------------------------------------------------------------------- Callables
@@ -1136,6 +1188,26 @@ void Interpreter::installHttpNamespace() {
         arr->push_back(Value::makeInt(response.status));
         arr->push_back(Value::makeString(response.body));
         return Value::makeArray(arr);
+    });
+    add("post", -1, [](Interpreter& interp, std::vector<Value>& args, const Span& span) -> Value {
+        return httpCall(interp, args, span, "http.post",
+                        "http.post(url [, body [, headers]]) has an invalid signature",
+                        "POST", 1, 3);
+    });
+    add("put", -1, [](Interpreter& interp, std::vector<Value>& args, const Span& span) -> Value {
+        return httpCall(interp, args, span, "http.put",
+                        "http.put(url [, body [, headers]]) has an invalid signature",
+                        "PUT", 1, 3);
+    });
+    add("delete", -1, [](Interpreter& interp, std::vector<Value>& args, const Span& span) -> Value {
+        return httpCall(interp, args, span, "http.delete",
+                        "http.delete(url [, body [, headers]]) has an invalid signature",
+                        "DELETE", 1, 3);
+    });
+    add("request", -1, [](Interpreter& interp, std::vector<Value>& args, const Span& span) -> Value {
+        return httpCall(interp, args, span, "http.request",
+                        "http.request(method, url [, body [, headers]]) has an invalid signature",
+                        NULL, 2, 4);
     });
     globals_->define("http", Value::makeNamespace(ns));
 }

@@ -495,6 +495,23 @@ APX_TEST(vm_http_get_failure_reports_error) {
     APX_CHECK(diagnostics.hasErrors());
 }
 
+APX_TEST(vm_parity_http_verbs) {
+    // Signature/type errors are parity-checked without touching the network;
+    // the connect-refused case uses loopback port 1 (instant, no DNS lookup).
+    checkParity("http.get(123);");
+    checkParity("http.get(\"u\", \"x\");");
+    checkParity("http.post();");
+    checkParity("http.post(\"u\", 5);");
+    checkParity("http.put(\"u\", \"b\", \"h\");");
+    checkParity("http.delete(1);");
+    checkParity("http.request(\"POST\");");
+    checkParity("http.request(1, \"http://x\");");
+    checkParity("http.request(\"POST\", \"http://x\", [\"A: b\"]);");
+    checkParity("http.post(\"u\", \"b\", [1]);");
+    checkParity("http.post(\"http://127.0.0.1:1/\", \"x\");");
+    checkParity("http.request(\"GET\", \"file:///c:/x\");");
+}
+
 APX_TEST(vm_apex3_info_simple_data) {
     Diagnostics vmDiag;
     APX_CHECK_EQ(runVm("Write(Apex3.Info(\"version\"));", vmDiag),

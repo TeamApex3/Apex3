@@ -158,6 +158,29 @@
   ve `apex3 run` ile uçtan uca doğrulandı
 - 144 test, 0 hata
 
+## Faz 13 — http POST/PUT/DELETE + `http.request`  ✅
+- `common/Http.cpp`'ye `Http::request(method, url, body, headerLines)`:
+  `InternetCrackUrlA` ile URL ayrıştırma (yalnızca http/https şeması kabul
+  edilir), `InternetConnectA` + `HttpOpenRequestA` + `HttpSendRequestA` akışı —
+  her HTTP metodu için tek yol; gövde varsa ve çağrı sahibi bir Content-Type
+  vermemişse `application/x-www-form-urlencoded` otomatik eklenir
+- API (iki motorda bayt-paritesi; tree+VM'de tek `httpCall` yardımcısı):
+  `http.post(url [, body [, headers]])`, `http.put(...)` ve `http.delete(...)`
+  aynı imzayla, `http.request(method, url [, body [, headers]])` düşük düzey —
+  hepsi `[durum, gövde]` döndürür; başlıklar `"Ad: değer"` metin dizisidir
+- Parite düzeltmesi: VM `http.get` tip mesajı tree ile hizalandı
+  (`http.get() expects a string URL`); `Http.cpp` içindeki Türkçe ara mesajlar
+  İngilizceye çevrildi (`HTTP status N`, `InternetOpen failed`)
+- `vm_parity_http_verbs` (12 imza/tip/şema/bağlantı senaryosu — ağ erişimi yok,
+  bağlantı reddi `127.0.0.1:1` üzerinden); E2E kendi sunucusuyla: POST → 200 +
+  gövde aynası, PUT/DELETE metotları sunucudan 405 ile teyit edildi,
+  `http.request` + özel başlık echo doğrulandı
+- `docs/language.md` tablosu: `http` satırı genişletildi + unutulmuş `sqlite`
+  satırı eklendi
+- Not: Router yalnızca GET/HEAD/POST kabul ediyor — sunucu tarafı PUT/DELETE
+  (REST için) Faz 15 kapsamı
+- 145 test, 0 hata
+
 ## Kısıtlar / Notlar
 - MinGW GCC 16.2.0 (32-bit): C++14 hedefi, `std::filesystem` yok.
 - miniz `MINIZ_NO_STDIO` ile bellek-tabanlı derlenir (MinGW `_wfopen_s` yok).
