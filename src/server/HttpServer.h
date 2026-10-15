@@ -9,6 +9,16 @@
 namespace apex3 {
 namespace server {
 
+// Adds the Server / X-Powered-By identity headers as raw HTTP lines
+// ("Server: Apex3 <version>\r\nX-Powered-By: ...\r\n"). Exposed for tests.
+std::string identityHeaders();
+
+// Injects the `window.Apex3` identification script into an HTML body right
+// before the first </body> (case-insensitive; appended when absent) so the
+// browser devtools console can report the server name/version. Exposed for
+// tests.
+std::string withConsoleScript(const std::string& body);
+
 // Minimal single-threaded HTTP/1.1 server built directly on WinSock (no
 // external dependencies). Accepts one connection at a time, routes it through
 // `routeRequest` and closes the connection after the response (Connection:

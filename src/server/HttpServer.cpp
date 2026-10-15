@@ -16,12 +16,34 @@
 #include <sstream>
 #include <string>
 
+#include "apex3/apex3.h"
 #include "server/Router.h"
 
 namespace apex3 {
 namespace server {
 
 namespace {
+
+// Value for the Server / X-Powered-By response headers (visible in the
+// browser devtools Network tab).
+std::string identityValue() {
+    return std::string("Apex3 ") + APEX3_VERSION_STRING;
+}
+
+// The script injected into served HTML so the browser devtools console can
+// identify the server: typing `Apex3` shows the version, `Apex3.server` the
+// server identity.
+std::string consoleScript() {
+    std::ostringstream s;
+    s << "<script>window.Apex3=Object.freeze({"
+      << "name:\"Apex3\","
+      << "version:\"" << APEX3_VERSION_STRING << "\","
+      << "server:Object.freeze({name:\"Apex3 Server\","
+         "version:\""
+      << APEX3_VERSION_STRING << "\"})"
+      << "});</script>";
+    return s.str();
+}
 
 bool ensureWsa(std::string& error) {
     static bool done = false;
@@ -124,6 +146,7 @@ bool sendAll(SOCKET socket, const char* data, std::size_t length) {
 void sendRaw(SOCKET socket, int status, const std::string& body) {
     std::ostringstream out;
     out << "HTTP/1.1 " << status << " " << statusText(status) << "\r\n"
+        << identityHeaders()
         << "Content-Type: text/html; charset=utf-8\r\n"
         << "Content-Length: " << body.size() << "\r\n"
         << "Connection: close\r\n\r\n" << body;
@@ -132,27 +155,71 @@ void sendRaw(SOCKET socket, int status, const std::string& body) {
 }
 
 void sendResponse(SOCKET socket, const ServerResponse& response) {
+    // HTML bodies get the `window.Apex3` identification script so the
+    // browser console can report the server name/version. The length must be
+    // computed after injection, so the body is materialized first.
+    std::string body = response.body;
+    bool hasContentType = false;
+    bool isHtml = false;
+    for (std::size_t i = 0; i < response.headers.size(); ++i) {
+        if (lowerAscii(response.headers[i].first) == "content-type") {
+            hasContentType = true;
+            if (response.headers[i].second.find("text/html") != std::string::npos) {
+                isHtml = true;
+            }
+        }
+    }
+    if (!hasContentType) isHtml = true; // default response type is HTML
+    if (isHtml && !body.empty()) body = withConsoleScript(body);
+
     std::ostringstream out;
     out << "HTTP/1.1 " << response.status << " "
         << statusText(response.status) << "\r\n";
     bool hasLength = false;
+    bool hasIdentity = false;
     for (std::size_t i = 0; i < response.headers.size(); ++i) {
-        if (lowerAscii(response.headers[i].first) == "content-length") {
+        std::string key = lowerAscii(response.headers[i].first);
+        if (key == "content-length") {
             hasLength = true;
+        }
+        if (key == "server" || key == "x-powered-by") {
+            hasIdentity = true;
         }
         out << response.headers[i].first << ": " << response.headers[i].second
             << "\r\n";
     }
-    if (!hasLength) out << "Content-Length: " << response.body.size() << "\r\n";
+    if (!hasIdentity) out << identityHeaders();
+    if (!hasLength) out << "Content-Length: " << body.size() << "\r\n";
     out << "Connection: close\r\n\r\n";
     std::string head = out.str();
     if (!sendAll(socket, head.data(), head.size())) return;
-    if (!response.head && !response.body.empty()) {
-        sendAll(socket, response.body.data(), response.body.size());
+    if (!response.head && !body.empty()) {
+        sendAll(socket, body.data(), body.size());
     }
 }
 
 } // namespace
+
+std::string identityHeaders() {
+    std::string value = identityValue();
+    return "Server: " + value + "\r\nX-Powered-By: " + value + "\r\n";
+}
+
+std::string withConsoleScript(const std::string& body) {
+    std::string script = consoleScript();
+    std::string lower;
+    lower.reserve(body.size());
+    for (std::size_t i = 0; i < body.size(); ++i) {
+        char c = body[i];
+        if (c >= 'A' && c <= 'Z') c = static_cast<char>(c + 32);
+        lower.push_back(c);
+    }
+    std::size_t pos = lower.find("</body>");
+    if (pos != std::string::npos) {
+        return body.substr(0, pos) + script + body.substr(pos);
+    }
+    return body + script;
+}
 
 HttpServer::HttpServer()
     : listenSocket_(0), listening_(false), boundPort_(0), running_(false) {}

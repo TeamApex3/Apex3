@@ -7,6 +7,7 @@
 #include "common/Http.h"
 #include "config/Config.h"
 #include "server/HttpRequest.h"
+#include "server/HttpServer.h"
 #include "server/Router.h"
 
 using namespace apex3;
@@ -306,4 +307,42 @@ APX_TEST(router_hot_reload_no_cache) {
     ServerResponse second = routeRequest(root, config, makeRequest("GET", "/"));
     APX_CHECK_EQ(second.body, std::string("v2"));
     fs::removeDirectoryRecursive(root);
+}
+
+// ------------------------------------------------- identity + console global
+
+APX_TEST(server_identity_headers) {
+    std::string headers = apex3::server::identityHeaders();
+    APX_CHECK(contains(headers, "Server: Apex3 "));
+    APX_CHECK(contains(headers, "X-Powered-By: Apex3 "));
+    APX_CHECK(contains(headers, "0.1.0")); // APEX3_VERSION_STRING
+    APX_CHECK(headers.find("\r\n") != std::string::npos);
+}
+
+APX_TEST(server_console_script_injection) {
+    // Full document: injected right before </body>.
+    std::string page = "<html><body><p>hi</p></body></html>";
+    std::string out = apex3::server::withConsoleScript(page);
+    std::size_t script = out.find("window.Apex3=");
+    std::size_t close = out.find("</body>");
+    APX_CHECK(script != std::string::npos);
+    APX_CHECK(close != std::string::npos);
+    APX_CHECK(script < close);
+    APX_CHECK(contains(out, "name:\"Apex3\""));
+    APX_CHECK(contains(out, "version:\"0.1.0\""));
+    APX_CHECK(contains(out, "Apex3 Server"));
+
+    // Case-insensitive </BODY>.
+    std::string upper = apex3::server::withConsoleScript("<BODY>x</BODY>");
+    APX_CHECK(upper.find("window.Apex3=") < upper.find("</BODY>"));
+
+    // No closing tag: appended at the end.
+    std::string fragment = apex3::server::withConsoleScript("<p>partial</p>");
+    APX_CHECK(contains(fragment, "window.Apex3="));
+    APX_CHECK(fragment.find("window.Apex3=") > fragment.find("<p>partial</p>"));
+
+    // Empty input: sendResponse guards against empty bodies, but the helper
+    // itself appends the script (never returns invalid HTML).
+    std::string emptyOut = apex3::server::withConsoleScript("");
+    APX_CHECK(contains(emptyOut, "window.Apex3="));
 }
