@@ -5,10 +5,17 @@
 #include <string>
 #include <vector>
 
+#define WIN32_LEAN_AND_MEAN
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+
 #include "apex3/apex3.h"
 #include "ast/Ast.h"
 #include "common/Diagnostics.h"
 #include "common/Db.h"
+#include "common/Embedded.h"
 #include "common/Fs.h"
 #include "common/Source.h"
 #include "config/Config.h"
@@ -16,6 +23,7 @@
 #include "interp/Renderer.h"
 #include "lexer/Lexer.h"
 #include "packages/PackageManager.h"
+#include "packages/SelfExtract.h"
 #include "parser/TemplateParser.h"
 #include "server/HttpServer.h"
 #include "server/Security.h"
@@ -43,6 +51,11 @@ void printUsage(std::ostream& out) {
     out << "  tokens <file>       Print the token stream of server-side code\n";
     out << "  serve [port]        Start the live HTTP server (hot reload)\n";
     out << "  audit               Security audit of config + served tree\n\n";
+    out << "Built-in reference (docs and samples compiled into this file):\n";
+    out << "  help [topic]        List topics, or print one (language, database,\n";
+    out << "                      packages, roadmap, readme, header)\n";
+    out << "  examples [name]     List the bundled sample pages, or print one\n";
+    out << "  selfinstall         Unpack and install this executable (setup build)\n\n";
     out << "Packages (node-like):\n";
     out << "  -i [name|url|file]  Install (no arg: install from config.xml)\n";
     out << "  -r <name>           Remove a package\n";
@@ -62,6 +75,208 @@ void printUsage(std::ostream& out) {
 int cmdVersion() {
     std::cout << "Apex3 " << APEX3_VERSION_STRING << "\n";
     return 0;
+}
+
+// Konu listesinde kisa aciklama olarak kullanilir (ilk satir).
+std::string firstLineOf(const std::string& text) {
+    std::size_t end = text.find('\n');
+    std::string line = (end == std::string::npos) ? text : text.substr(0, end);
+    if (line.size() >= 3 && static_cast<unsigned char>(line[0]) == 0xEF &&
+        static_cast<unsigned char>(line[1]) == 0xBB &&
+        static_cast<unsigned char>(line[2]) == 0xBF) {
+        line = line.substr(3);
+    }
+    while (!line.empty() &&
+           (line[line.size() - 1] == '\r' || line[line.size() - 1] == ' ')) {
+        line.erase(line.size() - 1);
+    }
+    return line;
+}
+
+// Gomulu dokuman ve orneklerin listesi. Hicbiri yoksa (ornegin kaynak
+// agacindan derlenmis, kaynak eklenmemis bir ikili) kullanim kilavuzu basar.
+void printTopics(std::ostream& out) {
+    std::vector<std::string> docs = embedded::docs();
+    std::vector<std::string> examples = embedded::examples();
+
+    out << "Apex3 " << APEX3_VERSION_STRING << " - gomulu dokuman ve ornekler\n\n";
+    if (docs.empty()) {
+        out << "Bu derleme gomulu dokuman icermiyor; dokumanlar kaynak agacinda\n"
+               "docs/ klasorundedir.\n\n";
+        printUsage(out);
+        return;
+    }
+
+    out << "Dokumanlar (apex3 help <konu>):\n";
+    for (std::size_t i = 0; i < docs.size(); ++i) {
+        const std::string topic = embedded::topicName(docs[i]);
+        std::string text;
+        embedded::readDoc(topic, text);
+        out << "  " << topic << "  -  " << firstLineOf(text) << "\n";
+    }
+
+    out << "\nOrnek sayfalar (apex3 examples <ad>):\n";
+    for (std::size_t i = 0; i < examples.size(); ++i) {
+        out << "  " << embedded::topicName(examples[i]) << "\n";
+    }
+}
+
+int cmdHelp(const std::string& topic) {
+    if (topic.empty()) {
+        printTopics(std::cout);
+        return 0;
+    }
+
+    std::string text;
+    if (!embedded::readDoc(topic, text)) {
+        std::cerr << "apex3: bilinmeyen konu '" << topic << "'\n\n";
+        printTopics(std::cerr);
+        return 1;
+    }
+    std::cout << text;
+    if (text.empty() || text[text.size() - 1] != '\n') std::cout << "\n";
+    return 0;
+}
+
+int cmdExamples(const std::string& name) {
+    if (name.empty()) {
+        std::vector<std::string> examples = embedded::examples();
+        if (examples.empty()) {
+            std::cout << "Bu derleme gomulu ornek sayfa icermiyor.\n";
+            return 0;
+        }
+        std::cout << "Ornek sayfalar ('apex3 examples <ad>' bir tanesini basar):\n";
+        for (std::size_t i = 0; i < examples.size(); ++i) {
+            const std::string topic = embedded::topicName(examples[i]);
+            std::string text;
+            embedded::readExample(topic, text);
+            std::cout << "  " << topic << "  (" << text.size() << " bayt)\n";
+        }
+        return 0;
+    }
+
+    std::string text;
+    if (!embedded::readExample(name, text)) {
+        std::cerr << "apex3: gomulu ornek yok: '" << name << "'\n\n";
+        cmdExamples(std::string());
+        return 1;
+    }
+    std::cout << text;
+    if (text.empty() || text[text.size() - 1] != '\n') std::cout << "\n";
+    return 0;
+}
+
+// `Apex3-Setup-<surum>-<arch>.exe` dosyasinin kendisi: exe + ekli ZIP.
+// Komut verilmediginde (cift tiklaninca) kendini kurar; `--extract-to`
+// verilirse yalnizca dosyalari acar.
+int cmdSelfInstall(const std::vector<std::string>& args) {
+    std::string scope;
+    std::string installDir;
+    std::string extractTo;
+    bool quiet = false;
+    bool noPath = false;
+
+    for (std::size_t i = 0; i < args.size(); ++i) {
+        const std::string& arg = args[i];
+        bool hasNext = i + 1 < args.size();
+        if (arg == "-h" || arg == "--help") {
+            std::cout << "Usage: apex3 selfinstall [--scope user|machine] "
+                         "[--install-dir <path>]\n"
+                         "                         [--no-path] [--quiet] "
+                         "[--extract-to <dir>]\n\n"
+                         "Kurulum dosyasinin paketini acar ve install.ps1'i\n"
+                         "calistirir; --extract-to verilirse yalnizca dosyalari\n"
+                         "acar. Kendinde paket tasiyan ikili oldugu icin\n"
+                         "secenekler dogrudan da verilebilir:\n"
+                         "  Apex3-Setup-0.1.0-win64.exe --install-dir D:\\Apex3\n";
+            return 0;
+        }
+        if (arg == "--quiet" || arg == "-q") { quiet = true; continue; }
+        if (arg == "--no-path") { noPath = true; continue; }
+        if (arg == "--scope" && hasNext) { scope = args[++i]; continue; }
+        if (arg == "--install-dir" && hasNext) { installDir = args[++i]; continue; }
+        if (arg == "--extract-to" && hasNext) { extractTo = args[++i]; continue; }
+        std::cerr << "apex3: selfinstall: bilinmeyen secenek '" << arg << "'\n";
+        return 1;
+    }
+    if (!scope.empty() && scope != "user" && scope != "machine") {
+        std::cerr << "apex3: selfinstall: --scope 'user' veya 'machine' olmali\n";
+        return 1;
+    }
+
+    std::string selfPath;
+    if (!SelfExtract::selfPath(selfPath)) {
+        std::cerr << "apex3: calistirilabilir dosyanin yolu belirlenemedi\n";
+        return 1;
+    }
+
+    std::string error;
+    if (!extractTo.empty()) {
+        if (!SelfExtract::extract(selfPath, extractTo, error)) {
+            std::cerr << "apex3: " << error << "\n";
+            return 1;
+        }
+        std::cout << "Kurulum dosyalari acildi: " << extractTo << "\n";
+        return 0;
+    }
+
+    if (!SelfExtract::hasPayload(selfPath)) {
+        std::cerr << "apex3: bu ikilide kurulum paketi yok (" << error << ")\n"
+                  << "apex3: kendini kuran dosya 'Apex3-Setup-<surum>-<arch>.exe' "
+                     "olarak adlandirilir;\n"
+                  << "       belgeler ve ornekler yine de 'apex3 help' ile icinde.\n";
+        return 1;
+    }
+
+    const std::string tempRoot = fs::getEnv("TEMP", fs::currentDir());
+    const std::string stage =
+        fs::join(tempRoot, "apex3-setup-" + std::to_string(GetCurrentProcessId()));
+
+    if (!SelfExtract::extract(selfPath, stage, error)) {
+        std::cerr << "apex3: " << error << "\n";
+        return 1;
+    }
+    const std::string script = fs::join(stage, "install.ps1");
+    if (!fs::isFile(script)) {
+        std::cerr << "apex3: kurulum paketi 'install.ps1'icermiyor: " << selfPath << "\n";
+        fs::removeDirectoryRecursive(stage);
+        return 1;
+    }
+
+    std::string powershell = fs::join(
+        fs::join(fs::getEnv("SystemRoot", "C:\\Windows"), "System32"),
+        "WindowsPowerShell\\v1.0\\powershell.exe");
+    if (!fs::isFile(powershell)) powershell = "powershell";
+
+    std::string commandLine = "\"" + powershell +
+                              "\" -NoProfile -ExecutionPolicy Bypass -File \"" +
+                              script + "\"";
+    if (!installDir.empty()) commandLine += " -InstallDir \"" + installDir + "\"";
+    if (scope == "machine") commandLine += " -Scope Machine";
+    else if (scope == "user") commandLine += " -Scope User";
+    if (noPath) commandLine += " -NoPath";
+    if (quiet) commandLine += " -Quiet";
+
+    if (!quiet) std::cout << "Apex3 kuruluyor...\n\n";
+    int code = SelfExtract::run(commandLine);
+    if (code < 0) {
+        std::cerr << "apex3: kurulum betigi calistirilamadi: " << powershell << "\n";
+    }
+
+    // Gecici acma dizini; betik dosyalari kopyaladiktan sonra silinebilir.
+    for (int attempt = 0; attempt < 10 && fs::exists(stage); ++attempt) {
+        fs::removeDirectoryRecursive(stage);
+        if (fs::exists(stage)) Sleep(200);
+    }
+
+    if (!quiet && code == 0) {
+        std::cout << "\nApex3 kuruldu. Yeni bir terminalde 'apex3 version' deneyin.\n";
+    }
+    if (SelfExtract::launchedInFreshConsole()) {
+        std::cout << "\nKapatmak icin bir tusa basin...";
+        std::cin.get();
+    }
+    return code;
 }
 
 int cmdLint(const Config& config, const std::string& file) {
@@ -705,9 +920,21 @@ int main(int argc, char** argv) {
     bool global = false;
     std::string command;
     std::string arg1;
+    std::vector<std::string> extraArgs;
     int engineOverride = -1;
 
     std::vector<std::string> args(argv + 1, argv + argc);
+
+    // Kendinde paket tasiyan ikili bir kurulum dosyasidir (Apex3-Setup-*.exe)
+    // ve ilk arguman bir secenekse, tum argumanlar kurulum moduna aittir:
+    //   Apex3-Setup-0.1.0-win64.exe --install-dir D:\Apex3 --quiet
+    if (!args.empty() && !args[0].empty() && args[0][0] == '-') {
+        std::string selfPath;
+        if (SelfExtract::selfPath(selfPath) && SelfExtract::hasPayload(selfPath)) {
+            return cmdSelfInstall(args);
+        }
+    }
+
     for (std::size_t i = 0; i < args.size(); ++i) {
         const std::string& arg = args[i];
         bool hasNext = i + 1 < args.size();
@@ -760,6 +987,14 @@ int main(int argc, char** argv) {
             continue;
         }
 
+        if (command.empty() && arg == "selfinstall") {
+            // Kurulum dosyasinin kendi secenekleri (--scope, --install-dir,
+            // --extract-to ...) burada oldugu gibi birakilir.
+            command = "selfinstall";
+            extraArgs.assign(args.begin() + static_cast<long>(i) + 1, args.end());
+            break;
+        }
+
         if (command.empty()) {
             command = arg;
         } else if (arg1.empty()) {
@@ -771,14 +1006,19 @@ int main(int argc, char** argv) {
     }
 
     if (command.empty()) {
+        // Komut verilmemis ve dosya kendinde paket tasiyorsa kurulum
+        // dosyasidir (Apex3-Setup-*.exe): cift tiklaninca kendini kurar.
+        std::string selfPath;
+        if (SelfExtract::selfPath(selfPath) && SelfExtract::hasPayload(selfPath)) {
+            return cmdSelfInstall(extraArgs);
+        }
         printUsage(std::cout);
         return 0;
     }
     if (command == "version") return cmdVersion();
-    if (command == "help") {
-        printUsage(std::cout);
-        return 0;
-    }
+    if (command == "help") return cmdHelp(arg1);
+    if (command == "examples") return cmdExamples(arg1);
+    if (command == "selfinstall") return cmdSelfInstall(extraArgs);
 
     Config config;
     std::string foundPath;

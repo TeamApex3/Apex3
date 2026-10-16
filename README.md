@@ -103,7 +103,16 @@ build\bin\apex3.exe tokens examples\hello.apex3  # token stream
 build\bin\apex3.exe run  examples\hello.apex3    # bytecode VM ile
 build\bin\apex3.exe run  examples\hello.apex3 --tree  # ağaç yürütmeci ile
 build\bin\apex3.exe serve 8080                  # canlı HTTP sunucusu
+build\bin\apex3.exe help                       # gömülü doküman listesi
+build\bin\apex3.exe help language              # gömülü dil şartnamesi
+build\bin\apex3.exe help database              # gömülü veritabanı rehberi
+build\bin\apex3.exe examples hello             # gömülü örnek sayfayı basar
 ```
+
+`docs/` ve `examples/` klasörleri derlemede dosyanın **kendisine gömülür**
+(Win32 RCDATA kaynağı). Kullanıcının eline yalnız `apex3.exe` geçmiş olsa
+bile `apex3 help` dokümantasyona, `apex3 examples` örnek sayfalara erişir;
+`apex3 help header` herkese açlık `include/apex3/apex3.h` dosyasını basar.
 
 Canlı çalışma zamanı bilgisi (`serve` sırasında veya `run` ile):
 
@@ -174,9 +183,21 @@ powershell -ExecutionPolicy Bypass -File installer\build-installer.ps1
 
 Çıktılar `dist/` altına düşer:
 
+- `Apex3-Setup-<surum>-<arch>.exe` — **tek dosyalık kurulum**: çift tıklayınca
+  kendini kurar (`%LOCALAPPDATA%\Programs\Apex3`, isteğe bağlı PATH girişi).
+  İstenirse `Apex3-Setup-*.exe --install-dir D:\Apex3 --scope machine
+  --no-path --quiet` gibi seçeneklerle de çağrılabilir, ya da
+  `--extract-to <klasör>` ile yalnızca dosyaları açar.
 - `Apex3-<surum>-win32.zip` / `Apex3-<surum>-win64.zip` — taşınabilir arsiv;
   çıkarıp `install.ps1` çalıştırın
-- `Apex3-Setup-<surum>-<arch>.exe` — Inno Setup 6 kurulu ise GUI kurulumu (opsiyonel)
+- Inno Setup 6 kurulu ise ek olarak `Apex3-Setup-<surum>-<arch>-InnoSetup.exe`
+  (GUI) da üretilir
+
+Kurulum dosyası, exe'nin sonuna eklenen bir ZIP ve 16 baytlık kuyruktan
+ibarettir (`[exe][zip][imza + boyut]`); kendi kendini açar: exe bölgesi
+`bin\apex3.exe` olur, ZIP ise docs/examples/include/install.ps1 olarak yanına
+yayılır. Yani indirilen **tek dosya** kurulmaya yeter; ZIP hâlâ alternatif
+olarak paketin içindedir.
 
 Arşivdeki `bin\` klasöründe **yalnız `apex3.exe`** vardır; her şey dosyanın
 içindedir: SQLite, gzip, imzalı session, rate limit, denetim. Veritabanına

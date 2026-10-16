@@ -68,14 +68,10 @@ bool openMem(const std::string& archivePath, std::string& data, mz_zip_archive& 
     return true;
 }
 
-} // namespace
-
-bool PackageArchive::extract(const std::string& archivePath,
-                             const std::string& destDir, std::string& error) {
-    std::string data;
-    mz_zip_archive zip;
-    if (!openMem(archivePath, data, zip, error)) return false;
-
+// Ortak cikarma dongusu: hem dosya yoluyla hem bellekteki arsivle kullanilir.
+// Her hata yolunda arsiv kapatilir.
+bool extractEntries(mz_zip_archive& zip, const std::string& destDir,
+                    std::string& error) {
     if (!fs::createDirectories(destDir)) {
         error = "cannot create target directory: " + destDir;
         mz_zip_reader_end(&zip);
@@ -121,6 +117,28 @@ bool PackageArchive::extract(const std::string& archivePath,
 
     mz_zip_reader_end(&zip);
     return true;
+}
+
+} // namespace
+
+bool PackageArchive::extract(const std::string& archivePath,
+                             const std::string& destDir, std::string& error) {
+    std::string data;
+    mz_zip_archive zip;
+    if (!openMem(archivePath, data, zip, error)) return false;
+    return extractEntries(zip, destDir, error);
+}
+
+bool PackageArchive::extractFromMemory(const std::string& bytes,
+                                       const std::string& destDir,
+                                       std::string& error) {
+    mz_zip_archive zip;
+    std::memset(&zip, 0, sizeof(zip));
+    if (!mz_zip_reader_init_mem(&zip, bytes.data(), bytes.size(), 0)) {
+        error = "cannot open archive (invalid zip payload?)";
+        return false;
+    }
+    return extractEntries(zip, destDir, error);
 }
 
 bool PackageArchive::readEntry(const std::string& archivePath,

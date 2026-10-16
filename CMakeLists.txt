@@ -41,6 +41,7 @@ set(APEX3_CORE_SOURCES
     src/common/Hmac.cpp
     src/common/Http.cpp
     src/common/Db.cpp
+    src/common/Embedded.cpp
     src/common/SqliteConn.cpp
     src/common/OdbcConn.cpp
     src/config/Config.cpp
@@ -66,6 +67,7 @@ set(APEX3_CORE_SOURCES
     src/packages/Registry.cpp
     src/packages/Lockfile.cpp
     src/packages/PackageArchive.cpp
+    src/packages/SelfExtract.cpp
     src/packages/PackageManager.cpp
     third_party/miniz/miniz.c
     third_party/sqlite3.c
@@ -117,6 +119,77 @@ target_compile_definitions(apex3core PUBLIC MINIZ_NO_STDIO)
 
 add_executable(apex3 src/main.cpp)
 target_link_libraries(apex3 PRIVATE apex3core)
+
+# --- Documents and examples compiled into the binary -------------------------
+# A single downloaded apex3.exe then carries its own manual: `apex3 help`
+# reads the docs and `apex3 examples` the sample pages without anything on
+# disk. The resource script is regenerated on every build, so editing a doc is
+# enough to see it inside the executable.
+if(WIN32)
+    set(APEX3_SOURCE_ROOT "${CMAKE_CURRENT_SOURCE_DIR}")
+    set(APEX3_ASSETS
+        README.md
+        docs/language.md
+        docs/database.md
+        docs/packages.md
+        docs/roadmap.md
+        include/apex3/apex3.h
+        examples/hello.apex3
+        examples/info-page.apex3
+        examples/server-info.apex3
+        examples/sqlite.apex3
+        examples/db-sqlite.apex3
+        examples/db-config.apex3
+        examples/modules.apex3
+        examples/broken.apex3
+        examples/parts/greeter.apx3)
+
+    # Kaynak adlari derleme aninda bir C++ basligina cevrilir; `apex3 help`
+    # konu listesi ile gomulen dosyalar boylece ayni listeden gelir. (.rc ise
+    # belge icerigi degisince yeniden uretilsin diye build adiminda uretilir.)
+    set(APEX3_ASSET_NAMES
+        "${CMAKE_CURRENT_BINARY_DIR}/generated/apex3_asset_names.h")
+    execute_process(
+        COMMAND ${CMAKE_COMMAND}
+                "-DASSET_ROOT=${CMAKE_CURRENT_SOURCE_DIR}"
+                "-DASSETS=${APEX3_ASSETS}"
+                "-DOUT_INC=${APEX3_ASSET_NAMES}"
+                -P "${CMAKE_CURRENT_SOURCE_DIR}/cmake/embed_assets.cmake"
+        RESULT_VARIABLE _assetResult)
+    if(NOT _assetResult EQUAL 0)
+        message(FATAL_ERROR "Apex3: kaynak adi basligi uretilemedi")
+    endif()
+    target_include_directories(apex3core PUBLIC
+        "${CMAKE_CURRENT_BINARY_DIR}/generated")
+endif()
+
+# Her hedef kendi kaynak betigini kendi cikti dizininde uretir; boylece
+# kaynak dosyalar (docs/ornekler) degisince yalnizca o hedef yeniden derlenir.
+function(apex3_embed_assets target)
+    if(WIN32)
+        set(_rc "${CMAKE_CURRENT_BINARY_DIR}/assets/${target}_assets.rc")
+        # DEPENDS yollari goreli degil, mutlak olmali: betik alt dizinden de
+        # cagirilabiliyor.
+        set(_deps "")
+        foreach(_asset IN LISTS APEX3_ASSETS)
+            list(APPEND _deps "${APEX3_SOURCE_ROOT}/${_asset}")
+        endforeach()
+        add_custom_command(
+            OUTPUT "${_rc}"
+            COMMAND ${CMAKE_COMMAND}
+                    "-DASSET_ROOT=${APEX3_SOURCE_ROOT}"
+                    "-DASSETS=${APEX3_ASSETS}"
+                    "-DOUT_RC=${_rc}"
+                    -P "${APEX3_SOURCE_ROOT}/cmake/embed_assets.cmake"
+            DEPENDS ${_deps}
+                    "${APEX3_SOURCE_ROOT}/cmake/embed_assets.cmake"
+            COMMENT "Embedding docs and examples into ${target}"
+            VERBATIM)
+        target_sources(${target} PRIVATE "${_rc}")
+    endif()
+endfunction()
+
+apex3_embed_assets(apex3)
 
 if(MINGW)
     get_filename_component(APEX3_TOOLCHAIN_BIN "${CMAKE_CXX_COMPILER}" DIRECTORY)

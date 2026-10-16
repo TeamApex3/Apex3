@@ -15,6 +15,11 @@ public:
     static bool extract(const std::string& archivePath, const std::string& destDir,
                         std::string& error);
 
+    // Same, but the ZIP bytes come from memory (used by the self-extracting
+    // installer, where the payload lives inside the running executable).
+    static bool extractFromMemory(const std::string& bytes,
+                                  const std::string& destDir, std::string& error);
+
     // Reads a single entry's content as a string.
     static bool readEntry(const std::string& archivePath, const std::string& entryName,
                           std::string& out, std::string& error);

@@ -334,6 +334,45 @@ identity on/off uçtan uca, `detail` geçişi), `test_config.cpp` (yeni bölüml
   durumda `libmariadb.dll` ister); `apex3 audit` eksik sürücüyü kritik
   raporlar, ODBC yolu ek dosya gerektirmez.
 
+## Faz 17 — Tek Dosyalık Kurulum + Dosyaya Gömülü Dokümanlar
+
+- **Gömülü varlıklar**: `cmake/embed_assets.cmake` aynı varlık listesinden iki
+  şey üretir — derleme adiminda `.rc` (docs, examples, `include/apex3/apex3.h`
+  RCDATA olarak exe'ye girer) ve yapilandirma adiminda
+  `apex3_asset_names.h` (kaynak adlari C++ sabit listesi). Iki uretim de
+  ayni listeden geldigi icin birbirinden kopamaz; docs/ornek eklemek icin
+  CMake listesine bir satir yazmak yeterlidir.
+- **`apex3 help [konu]` / `apex3 examples [ad]`**: dokumanlar ve ornek
+  sayfalar calistirilabilir dosyanin icindedir; `help` konu listesini ilk
+  satir aciklamalariyla basar, tek konu verilirse belgenin tamamini.
+  `examples hello`, `examples hello.apex3` ve `examples parts/greeter`
+  ayni dosyaya gider. `apex3 help header` herkese-acik basligi basar.
+- `EnumResourceNamesA` bu aracl zincirinde (windres + GNU ld) kaynak sayimini
+  yanlis donerken `FindResourceA` dogru calisiyor; bu yuzden konu listesi
+  kaynak tablosundan degil, uretilen ad listesinden gelir ve her adim
+  mevcutluk kontroluyle suzulur.
+- **Kendini kuran kurulum**: `Apex3-Setup-<surum>-<arch>.exe` =
+  `[exe][zip][16 bayt kuyruk]`. Kuyruk 8 bayt `"APX3PKG\0"` imzasi, uint32
+  zip boyutu ve tamamlayicisindan olusur (rastgele veri payload sanilmaz).
+  `src/packages/SelfExtract.{h,cpp}` okur/çıkarır: exe bolgesi
+  `bin/apex3.exe`, ZIP bolgesi docs/examples/include/install.ps1 olarak
+  hedefe yayilir; cikarma isini `PackageArchive` yapar, bu yuzden
+  `..` ile disari cikma korumasi da gecerlidir.
+- **Kurulum modu**: komut verilmediginde veya ilk arguman `-` ile
+  basladiginda (dosya paket tasiyorsa) `selfinstall` calisir; secenekler
+  `--scope user|machine`, `--install-dir`, `--no-path`, `--quiet` ve yalnizca
+  dosyalari acan `--extract-to <dir>`. Kurulum `install.ps1`'i cagirir (ayni
+  betik, ayni kurulum/kaldirma mantigi), gecici acma dizini sonunda temizlenir.
+- `PackageArchive::extractFromMemory` eklendi; `extract` ile paylasilan
+  `extractEntries` yardimcisi tek dongude toplandi.
+- **Paketleme**: `build-installer.ps1` iki mimari icin de kendini acan
+  kurulum dosyasini uretir ve `--extract-to` ile kendini dogrular (girdi
+  listesi + cikarilan exe'nin `version` vermesi). Inno Setup ciktisinin adi
+  carpismasin diye `-InnoSetup` eki aldi.
+- Yeni testler: `test_embedded.cpp`, `test_selfextract.cpp` (payload
+  roundtrip, bozuk/eksik kuyruk reddi, arsiv hatalisi).
+- **210 test, 0 hata** (win32 + win64).
+
 ## Kısıtlar / Notlar
 - MinGW GCC 16.2.0 (32-bit): C++14 hedefi, `std::filesystem` yok.
 - İki MSYS2 ortamı birlikteyken win32 derlemesi için `mingw32\bin`'in

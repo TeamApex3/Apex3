@@ -104,15 +104,89 @@ foreach ($Target in $Targets) {
     Compress-Archive -Path $Stage -DestinationPath $Zip
     Write-Host "ZIP: $Zip"
 
+    # --- Tek dosya kurulum: exe + paket ZIP'i + kuyruk -----------------------
+    # `Apex3-Setup-<surum>-<arch>.exe` kendi kendine acilir: exe bolgesi
+    # bin\apex3.exe olur, ZIP bolgesi docs/ornekler/install.ps1 olarak yanina
+    # yayilir. ZIP, bin\apex3.exe'yi bilerek icermez - o zaten dosyanin kendisi.
+    $SetupExe = Join-Path $OutAbs "Apex3-Setup-$Version-$ArchName.exe"
+    $PayloadDir = Join-Path $OutAbs ".payload-$ArchName"
+    $PayloadZip = Join-Path $OutAbs ".payload-$ArchName.zip"
+    if (Test-Path $PayloadDir) { Remove-Item -Recurse -Force $PayloadDir }
+    if (Test-Path $PayloadZip) { Remove-Item -Force $PayloadZip }
+
+    Copy-Item -Recurse -Force -Path $Stage -Destination $PayloadDir
+    Remove-Item -Recurse -Force -Path (Join-Path $PayloadDir "bin")
+
+    Add-Type -AssemblyName System.IO.Compression, System.IO.Compression.FileSystem
+    $zipStream = [System.IO.File]::Create($PayloadZip)
+    $archive = New-Object System.IO.Compression.ZipArchive(`
+        $zipStream, [System.IO.Compression.ZipArchiveMode]::Create)
+    Get-ChildItem -Recurse -File $PayloadDir | ForEach-Object {
+        # Girdi adlari ileri egik olmali: arsivi okuyan taraf Windows yolu degil.
+        $rel = $_.FullName.Substring($PayloadDir.Length).TrimStart('\') -replace '\\','/'
+        $entry = $archive.CreateEntry($rel, [System.IO.Compression.CompressionLevel]::Optimal)
+        $in = [System.IO.File]::OpenRead($_.FullName)
+        $out = $entry.Open()
+        $in.CopyTo($out)
+        $out.Dispose()
+        $in.Dispose()
+    }
+    $archive.Dispose()
+    $zipStream.Dispose()
+
+    $exeBytes = [System.IO.File]::ReadAllBytes($StagedExe)
+    $zipBytes = [System.IO.File]::ReadAllBytes($PayloadZip)
+    $outStream = New-Object System.IO.MemoryStream
+    $outStream.Write($exeBytes, 0, $exeBytes.Length)
+    $outStream.Write($zipBytes, 0, $zipBytes.Length)
+    $outStream.Write([System.Text.Encoding]::ASCII.GetBytes("APX3PKG"), 0, 7)
+    $outStream.WriteByte(0)
+    $zipSize = [BitConverter]::GetBytes([uint32]$zipBytes.Length)
+    $zipCheck = [BitConverter]::GetBytes([uint32]::MaxValue - [uint32]$zipBytes.Length)
+    if (-not [BitConverter]::IsLittleEndian) {
+        [Array]::Reverse($zipSize)
+        [Array]::Reverse($zipCheck)
+    }
+    $outStream.Write($zipSize, 0, 4)
+    $outStream.Write($zipCheck, 0, 4)
+    [System.IO.File]::WriteAllBytes($SetupExe, $outStream.ToArray())
+    $outStream.Dispose()
+
+    # Kurulum dosyasi kendini dogrulamali: paket aciliyor mu, exe calisiyor mu?
+    $VerifyDir = Join-Path $OutAbs ".verify-$ArchName"
+    if (Test-Path $VerifyDir) { Remove-Item -Recurse -Force $VerifyDir }
+    & $SetupExe --extract-to $VerifyDir | Out-Null
+    if ($LASTEXITCODE -ne 0) {
+        Write-Host "build-installer: kurulum dosyasi paketi cikaramadi ($ArchName)" -ForegroundColor Red
+        exit 1
+    }
+    foreach ($required in @("bin\apex3.exe", "install.ps1", "uninstall.ps1",
+                            "Install.cmd", "README.md", "VERSION", "ARCH",
+                            "docs\database.md", "examples\db-config.apex3",
+                            "include\apex3\apex3.h")) {
+        if (-not (Test-Path (Join-Path $VerifyDir $required))) {
+            Write-Host "build-installer: kurulum dosyasinda eksik girdi '$required' ($ArchName)" -ForegroundColor Red
+            exit 1
+        }
+    }
+    $SetupProbe = & (Join-Path $VerifyDir "bin\apex3.exe") version
+    if ($LASTEXITCODE -ne 0 -or "$SetupProbe" -notmatch "Apex3") {
+        Write-Host "build-installer: kurulum dosyasindaki ikili calismadi ($ArchName)" -ForegroundColor Red
+        exit 1
+    }
+    Remove-Item -Recurse -Force -Path $VerifyDir, $PayloadDir -ErrorAction SilentlyContinue
+    Remove-Item -Force -Path $PayloadZip -ErrorAction SilentlyContinue
+    Write-Host ("Setup (tek dosya): $SetupExe ($([math]::Round((Get-Item $SetupExe).Length/1MB,2)) MB)")
+
     if ($Iscc) {
         $Iss = Join-Path $Root "installer\apex3.iss"
         & $Iscc "/DMyAppVersion=$Version" "/DStageDir=$Stage" "/DAppArch=$ArchName" `
-            "/O$OutAbs" "/FName=Apex3-Setup-$Version-$ArchName" $Iss
+            "/O$OutAbs" "/FName=Apex3-Setup-$Version-$ArchName-InnoSetup" $Iss
         if ($LASTEXITCODE -ne 0) {
             Write-Host "build-installer: ISCC hata verdi (kod $LASTEXITCODE)" -ForegroundColor Red
             exit 1
         }
-        Write-Host "Setup: $(Join-Path $OutAbs "Apex3-Setup-$Version-$ArchName.exe")"
+        Write-Host "Setup (Inno Setup GUI): $(Join-Path $OutAbs "Apex3-Setup-$Version-$ArchName-InnoSetup.exe")"
     }
 
     $Produced++
@@ -120,7 +194,7 @@ foreach ($Target in $Targets) {
 
 if ($Iscc -eq $null -and $Produced -gt 0) {
     Write-Host "Inno Setup bulunamadi; GUI kurulumu icin Inno Setup 6 kurup yeniden calistirin."
-    Write-Host "PowerShell kurulumu zip icerigindeki install.ps1 ile calisir."
+    Write-Host "Kendini acan kurulum dosyasi (Apex3-Setup-*.exe) yine de uretilir; ZIP de alternatiftir."
 }
 
 if ($Produced -eq 0) {
