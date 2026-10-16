@@ -40,14 +40,24 @@ if (Test-Path $VersionFile) {
     $Version = (Get-Content $VersionFile -Raw).Trim()
 }
 
-foreach ($required in @("bin\apex3.exe", "bin\libstdc++-6.dll", "uninstall.ps1")) {
+foreach ($required in @("bin\apex3.exe", "uninstall.ps1")) {
     if (-not (Test-Path (Join-Path $SourceRoot $required))) {
         Write-Host "apex3-setup: eksik dosya '$required'; ariv bozuk gorunuyor." -ForegroundColor Red
         exit 1
-    }
 }
-if (-not (Get-ChildItem (Join-Path $SourceRoot "bin") -Filter "libgcc_s_*.dll" -ErrorAction SilentlyContinue)) {
-    Write-Host "apex3-setup: eksik dosya 'bin\libgcc_s_*.dll'; ariv bozuk gorunuyor." -ForegroundColor Red
+}
+# The binary has to run straight out of the package. This catches a truncated
+# archive and a missing MinGW runtime DLL in one shot (with APEX3_STATIC_EXE=ON
+# the exe is self-contained and no runtime DLLs ship at all).
+$ProbeOk = $false
+try {
+    $Probe = (& (Join-Path $SourceRoot "bin\apex3.exe") version | Out-String)
+    $ProbeOk = ($LASTEXITCODE -eq 0 -and $Probe -match "Apex3")
+} catch {
+    $ProbeOk = $false
+}
+if (-not $ProbeOk) {
+    Write-Host "apex3-setup: 'bin\apex3.exe version' calisamadi; ariv bozuk gorunuyor." -ForegroundColor Red
     exit 1
 }
 

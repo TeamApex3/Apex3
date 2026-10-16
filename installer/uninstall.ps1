@@ -8,13 +8,24 @@ param(
 
 if ($Phase2) {
     $ErrorActionPreference = "SilentlyContinue"
+    # Windows silmeyi reddeder: herhangi bir surecin calisma dizini olan
+    # dizin silinemez. Once kendi CWD'imizi disari cikiyoruz.
+    Set-Location -LiteralPath $env:TEMP
     Start-Sleep -Milliseconds 800
     if ($Phase2Dir -and (Test-Path $Phase2Dir)) {
-        Remove-Item -Recurse -Force -Path $Phase2Dir
+        for ($i = 0; $i -lt 10; $i++) {
+            Remove-Item -Recurse -Force -Path $Phase2Dir -ErrorAction SilentlyContinue
+            if (-not (Test-Path $Phase2Dir)) { break }
+            Start-Sleep -Milliseconds 500
+        }
     }
     $selfScript = $MyInvocation.MyCommand.Path
-    if ($selfScript) {
-        Remove-Item -Force -Path $selfScript -ErrorAction SilentlyContinue
+    if ($selfScript -and (Test-Path $selfScript)) {
+        for ($i = 0; $i -lt 5; $i++) {
+            Remove-Item -Force -Path $selfScript -ErrorAction SilentlyContinue
+            if (-not (Test-Path $selfScript)) { break }
+            Start-Sleep -Milliseconds 300
+        }
     }
     exit 0
 }
@@ -66,6 +77,18 @@ if (Test-Path $UninstallKey) {
     Remove-Item -Recurse -Force -Path $UninstallKey
 }
 
+# Calisma dizini kaldirilacak klasorun icindeyse disari cikiyoruz: aksi
+# halde bu surecin (ve muhtemelen acik terminalin) tuttugu CWD, Phase2'nin
+# dizini silmesini engeller. Dizin zaten gidecek, eski konuma donulmez.
+try {
+    $Here = (Get-Location).ProviderPath
+    $Root = $InstallDir.TrimEnd('\')
+    if ($Here -and (($Here.TrimEnd('\') -ieq $Root) -or ($Here.TrimEnd('\') + '\').StartsWith($Root + '\', [StringComparison]::OrdinalIgnoreCase))) {
+        Set-Location -LiteralPath $env:TEMP
+        if (-not $Quiet) { Write-Host "Calisma dizini $Here konumundan cikarildi (dizin silinebilsin diye)." }
+    }
+} catch { }
+
 $TempSelf = Join-Path $env:TEMP ("apex3-uninstall-" + [guid]::NewGuid().ToString("N") + ".ps1")
 Copy-Item -Force -Path $Self -Destination $TempSelf
 Start-Process -FilePath "powershell.exe" -ArgumentList @(
@@ -74,7 +97,7 @@ Start-Process -FilePath "powershell.exe" -ArgumentList @(
     "-File", "`"$TempSelf`"",
     "-Phase2",
     "-Phase2Dir", "`"$InstallDir`""
-) -WindowStyle Hidden
+) -WorkingDirectory $env:TEMP -WindowStyle Hidden
 
 if (-not $Quiet) {
     Write-Host "Kaldirma tamamlandi. PATH degisikliginin gecerli olmasi icin terminali yeniden acin."

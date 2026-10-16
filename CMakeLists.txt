@@ -16,6 +16,20 @@ set(CMAKE_RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
 set(CMAKE_LIBRARY_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/lib")
 set(CMAKE_ARCHIVE_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/lib")
 
+# APEX3_STATIC_EXE (varsayılan ON): libgcc/libstdc++ çalıştırılabilir dosyanın
+# içine gömülür, yani pakette yalnız `apex3.exe` yeterli olur — MinGW runtime
+# DLL'lerinin kopyalanmasına/kurulmasına gerek kalmaz. Windows'un sağladığı
+# DLL'ler (KERNEL32, WS2_32, WININET, ODBC32, UCRT) sistem bileşenidir, zaten
+# her makinede vardır.
+option(APEX3_STATIC_EXE "Embed the MinGW runtime into apex3.exe (no runtime DLLs)" ON)
+
+if(MINGW AND APEX3_STATIC_EXE)
+    # -static also pulls winpthread in statically (the static libstdc++ needs
+    # it for locale/TLS guards); Windows import libraries are unaffected.
+    set(CMAKE_EXE_LINKER_FLAGS
+        "${CMAKE_EXE_LINKER_FLAGS} -static -static-libgcc -static-libstdc++")
+endif()
+
 add_definitions(-DAPEX3_VERSION="${APEX3_VERSION}")
 
 set(APEX3_CORE_SOURCES
@@ -113,7 +127,9 @@ if(MINGW)
 endif()
 
 function(apex3_copy_runtime target)
-    if(MINGW AND APEX3_MINGW_RUNTIME_DLLS)
+    # A static apex3.exe imports none of these — copying them would only bloat
+    # the package.
+    if(MINGW AND NOT APEX3_STATIC_EXE AND APEX3_MINGW_RUNTIME_DLLS)
         add_custom_command(TARGET ${target} POST_BUILD
             COMMAND ${CMAKE_COMMAND} -E copy_if_different
                 ${APEX3_MINGW_RUNTIME_DLLS}

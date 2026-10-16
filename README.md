@@ -84,9 +84,14 @@ Gerekli MSYS2 paketleri: `mingw-w64-ucrt-x86_64-{gcc,cmake,ninja}`,
 > cmake --build build
 > ```
 
-MinGW derlemelerinde CMake, runtime DLL'lerini (`libstdc++`, `libgcc`) çıkış
-dizinine otomatik kopyalar — binary, PATH'te eski/uyumsuz bir `libstdc++-6.dll`
-bulunsa bile gölgeden etkilenmez.
+MinGW derlemelerinde `APEX3_STATIC_EXE` (varsayılan **açık**) `libgcc`,
+`libstdc++` ve `libwinpthread`'i bağlayıcıda statik gömer: çıktı **tek
+`apex3.exe`** dosyasıdır, yanında DLL taşımaz, PATH'te eski/uyumsuz bir
+`libstdc++-6.dll` bulunsa bile gölgeden etkilenmez. Dosyanın içe aktardığı
+tek DLL'ler Windows'un kendisininkilerdir (`KERNEL32`, `WS2_32`, `WININET`,
+`ODBC32`, UCRT/msvcrt) — bunlar her makinede vardır. `APEX3_STATIC_EXE=OFF`
+verilirse eski davranışına dönülür ve CMake runtime DLL'lerini çıktı dizinine
+kopyalar.
 
 ## Kullanım
 
@@ -158,7 +163,7 @@ sır yönetimi), [docs/language.md](docs/language.md) §9.1 (imzalı cookie).
 
 ## Kurulum
 
-Kurulum paketi üretmek için (Release ikilisi + DLL'ler + belgeler):
+Kurulum paketi üretmek için (Release ikili + belgeler):
 
 ```powershell
 cmake --build build --target apex3      # win32
@@ -172,6 +177,14 @@ powershell -ExecutionPolicy Bypass -File installer\build-installer.ps1
 - `Apex3-<surum>-win32.zip` / `Apex3-<surum>-win64.zip` — taşınabilir arsiv;
   çıkarıp `install.ps1` çalıştırın
 - `Apex3-Setup-<surum>-<arch>.exe` — Inno Setup 6 kurulu ise GUI kurulumu (opsiyonel)
+
+Arşivdeki `bin\` klasöründe **yalnız `apex3.exe`** vardır; her şey dosyanın
+içindedir: SQLite, gzip, imzalı session, rate limit, denetim. Veritabanına
+ODBC üzerinden bağlanmak da ek dosya gerektirmez (Windows'un `ODBC32.dll`'si
+sistemin parçasıdır), yani MySQL/PostgreSQL/SQL Server'a native sürücüsüz
+ulaşılır. MySQL/MariaDB native sürücüsü istenirse opsiyonel olarak
+`libmariadb` ile derlenir ve o durumda yanında `libmariadb.dll` taşır
+(`apex3 audit` bu eksikliği kritik olarak raporlar).
 
 Kullanıcıya yaygın yol (ZIP):
 

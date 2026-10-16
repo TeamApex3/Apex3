@@ -71,9 +71,10 @@ foreach ($Target in $Targets) {
     }
 
     $BinDlls = Get-ChildItem (Join-Path $Stage "bin") -Filter "*.dll"
-    if (-not (Test-Path (Join-Path $Stage "bin\libstdc++-6.dll")) -or $BinDlls.Count -lt 2) {
-        Write-Host "build-installer: $ArchName icin runtime DLL'leri eksik; CMake MinGW kopyalamasini kontrol edin." -ForegroundColor Red
-        exit 1
+    if ($BinDlls.Count -gt 0) {
+        Write-Host "  Runtime DLL: $($BinDlls.Count) adet (APEX3_STATIC_EXE=OFF)"
+    } else {
+        Write-Host "  Runtime DLL: yok - tek dosyali apex3.exe"
     }
 
     foreach ($item in @("include", "docs", "examples")) {
@@ -91,7 +92,12 @@ foreach ($Target in $Targets) {
     Set-Content -Path (Join-Path $Stage "ARCH") -Value $ArchName -Encoding ASCII
 
     $StagedExe = Join-Path $Stage "bin\apex3.exe"
-    Write-Host "Yerlesik ikili dogrulaniyor: $(& $StagedExe version)"
+    $Verify = & $StagedExe version
+    if ($LASTEXITCODE -ne 0 -or "$Verify" -notmatch "Apex3") {
+        Write-Host "build-installer: yerlesik ikili calisamadi ($ArchName)" -ForegroundColor Red
+        exit 1
+    }
+    Write-Host "Yerlesik ikili dogrulaniyor: $Verify"
 
     $Zip = Join-Path $OutAbs "$PackageName.zip"
     if (Test-Path $Zip) { Remove-Item -Force $Zip }

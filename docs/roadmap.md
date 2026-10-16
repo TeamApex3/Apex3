@@ -299,7 +299,40 @@ identity on/off uçtan uca, `detail` geçişi), `test_config.cpp` (yeni bölüml
 - Yeni testler: `test_db.cpp`, `test_hmac.cpp`, `test_interp.cpp` (imzalı
   cookie), `test_vm.cpp` (`vm_parity_db_namespace`).
 - Doküman: `docs/database.md`, `examples/db-*.apex3`.
-- **204 test, 0 hata** (win32 + win64 derlemelerinde).
+- **205 test, 0 hata** (win32 + win64 derlemelerinde).
+
+## Faz 16 — Tek Dosyalık İkili + Dağıtım Doğrulaması
+
+- **`APEX3_STATIC_EXE` (varsayılan ON)**: MinGW'de
+  `-static -static-libgcc -static-libstdc++` ile `libgcc`, `libstdc++` ve
+  `libwinpthread` bağlayıcıda gömülür; `bin\` klasöründe yalnız `apex3.exe`
+  (~5,6 MB) kalır ve yanında DLL taşınmaz. Dosyanın içe aktardığı tek
+  DLL'ler sistem DLL'leridir (`KERNEL32`, `WS2_32`, `WININET`, `ODBC32`,
+  UCRT/msvcrt) — bunlar her Windows'ta vardır. DLL kopyalama adımı statikte
+  devre dışı bırakıldı (paket şişmesin); `APEX3_STATIC_EXE=OFF` verilirse
+  eski davranışa dönülür.
+- Doğrulama: `PATH` yalnızca `C:\Windows\system32;C:\Windows` olacak biçimde
+  kısıtlanıp boş bir dizine kopyalanan tek `apex3.exe` ile
+  `version/lint/run/audit` çalıştırıldı (hepsi çıkış 0), HTTP sunucusu
+  18/18 duman testini geçti. Yani paket, hiçbir ek DLL olmadan kendi başına
+  çalışır.
+- **Betikler**: `install.ps1` artık gereklilikleri DLL dosya listesiyle
+  değil, paket içinden `apex3.exe version` çalıştırarak doğrular (kesik
+  arşiv veya eksik çalışma zamanı = kurulum hatası). `build-installer.ps1`
+  aynı doğrulamayı stage'e uygular ve sıfır DLL'i hata saymaz.
+- **Kaldırma düzeltmesi**: Windows, çalışma dizini olan (herhangi bir
+  sürecin CWD'si) dizini silmeye izin vermez; kullanıcı betiği kurulum
+  klasöründen çalıştırdığında klasör hiç silinmiyordu. Phase2 artık
+  `-WorkingDirectory %TEMP%` ile başlar, kendi CWD'sini dışarı çeker ve
+  10 denemelik tekrarla siler; `Uninstall.cmd` da önce `cd /d "%TEMP%"` yapar
+  (`pause` sırasında cmd dizini kilitlemesin diye). Üç senaryo (dışarıdan
+  mutlak yol, kurulum dizininden, `Uninstall.cmd` ile) da doğrulandı; geçici
+  `apex3-uninstall-*.ps1` artığı kalmaz.
+- Paket içeriği: `bin\apex3.exe`, `include\`, `docs\` (4 md), `examples\`
+  (db örnekleri dahil), kurulum/kaldırma betikleri, README/VERSION/ARCH.
+  MySQL/MariaDB native sürücüsü opsiyoneldir (`libmariadb` ile derlenir ve o
+  durumda `libmariadb.dll` ister); `apex3 audit` eksik sürücüyü kritik
+  raporlar, ODBC yolu ek dosya gerektirmez.
 
 ## Kısıtlar / Notlar
 - MinGW GCC 16.2.0 (32-bit): C++14 hedefi, `std::filesystem` yok.
