@@ -5,11 +5,7 @@
 #include <string>
 #include <vector>
 
-#define WIN32_LEAN_AND_MEAN
-#ifndef NOMINMAX
-#define NOMINMAX
-#endif
-#include <windows.h>
+#include "common/Platform.h"
 
 #include "apex3/apex3.h"
 #include "ast/Ast.h"
@@ -184,11 +180,19 @@ int cmdSelfInstall(const std::vector<std::string>& args) {
                          "[--install-dir <path>]\n"
                          "                         [--no-path] [--quiet] "
                          "[--extract-to <dir>]\n\n"
+#ifdef _WIN32
                          "Kurulum dosyasinin paketini acar ve install.ps1'i\n"
                          "calistirir; --extract-to verilirse yalnizca dosyalari\n"
                          "acar. Kendinde paket tasiyan ikili oldugu icin\n"
                          "secenekler dogrudan da verilebilir:\n"
                          "  Apex3-Setup-0.1.0-win64.exe --install-dir D:\\Apex3\n";
+#else
+                         "Kendinde paket tasiyan ikili oldugunda paketi acip\n"
+                         "install.sh'i calistirir. Tar.gz paketinde ikili\n"
+                         "paket kokune konulur ve yanindaki install.sh calisir;\n"
+                         "--extract-to yalnizca kendi kendine acilan paketlerde\n"
+                         "gecerlidir.\n";
+#endif
             return 0;
         }
         if (arg == "--quiet" || arg == "-q") { quiet = true; continue; }
@@ -221,58 +225,109 @@ int cmdSelfInstall(const std::vector<std::string>& args) {
     }
 
     if (!SelfExtract::hasPayload(selfPath)) {
-        std::cerr << "apex3: bu ikilide kurulum paketi yok (" << error << ")\n"
-                  << "apex3: kendini kuran dosya 'Apex3-Setup-<surum>-<arch>.exe' "
+#ifndef _WIN32
+        // Linux paketi (tar.gz) kendi kendine acilan bir exe degildir; ikili
+        // paket kokune koyulur (`<paket>/bin/apex3`) ve `install.sh` orada
+        // durur. `apex3 selfinstall` bu duzende betigi calistirir.
+        std::string script =
+            fs::join(fs::parent(fs::parent(selfPath)), "install.sh");
+        if (fs::isFile(script)) {
+            std::string commandLine = "sh \"" + script + "\"";
+            if (!installDir.empty()) {
+                commandLine += " -InstallDir \"" + installDir + "\"";
+            }
+            if (scope == "machine") commandLine += " -Scope machine";
+            else if (scope == "user") commandLine += " -Scope user";
+            if (noPath) commandLine += " -NoPath";
+            if (quiet) commandLine += " -Quiet";
+            int code = SelfExtract::run(commandLine);
+            if (code < 0) {
+                std::cerr << "apex3: kurulum betigi calistirilamadi: " << script
+                          << "\n";
+            }
+            return code;
+        }
+#endif
+        std::cerr << "apex3: bu ikilide kurulum paketi yok (" << error << ")\n";
+#ifdef _WIN32
+        std::cerr << "apex3: kendini kuran dosya 'Apex3-Setup-<surum>-<arch>.exe' "
                      "olarak adlandirilir;\n"
                   << "       belgeler ve ornekler yine de 'apex3 help' ile icinde.\n";
+#else
+        std::cerr << "apex3: Linux paketi 'apex3-<surum>-linux-x64.tar.gz' olarak "
+                     "dagitilir;\n"
+                  << "       arsivi acip 'sh install.sh' ile kurun. Belgeler ve "
+                     "ornekler yine de\n"
+                  << "       'apex3 help' ile ikilinin icindedir.\n";
+#endif
         return 1;
     }
 
+#ifdef _WIN32
     const std::string tempRoot = fs::getEnv("TEMP", fs::currentDir());
+#else
+    const std::string tempRoot = fs::getEnv("TMPDIR", fs::currentDir());
+#endif
     const std::string stage =
-        fs::join(tempRoot, "apex3-setup-" + std::to_string(GetCurrentProcessId()));
+        fs::join(tempRoot, "apex3-setup-" + std::to_string(platform::processId()));
 
     if (!SelfExtract::extract(selfPath, stage, error)) {
         std::cerr << "apex3: " << error << "\n";
         return 1;
     }
+#ifdef _WIN32
     const std::string script = fs::join(stage, "install.ps1");
     if (!fs::isFile(script)) {
-        std::cerr << "apex3: kurulum paketi 'install.ps1'icermiyor: " << selfPath << "\n";
+        std::cerr << "apex3: kurulum paketi 'install.ps1' icermiyor: " << selfPath << "\n";
         fs::removeDirectoryRecursive(stage);
         return 1;
     }
 
-    std::string powershell = fs::join(
+    std::string runner = fs::join(
         fs::join(fs::getEnv("SystemRoot", "C:\\Windows"), "System32"),
         "WindowsPowerShell\\v1.0\\powershell.exe");
-    if (!fs::isFile(powershell)) powershell = "powershell";
+    if (!fs::isFile(runner)) runner = "powershell";
 
-    std::string commandLine = "\"" + powershell +
+    std::string commandLine = "\"" + runner +
                               "\" -NoProfile -ExecutionPolicy Bypass -File \"" +
                               script + "\"";
+#else
+    // POSIX paketinde kurulum betigi `install.sh` olur (Faz 18 / Linux).
+    const std::string script = fs::join(stage, "install.sh");
+    if (!fs::isFile(script)) {
+        std::cerr << "apex3: kurulum paketi 'install.sh' icermiyor: " << selfPath << "\n";
+        fs::removeDirectoryRecursive(stage);
+        return 1;
+    }
+    std::string runner = "sh";
+    std::string commandLine = "sh \"" + script + "\"";
+#endif
     if (!installDir.empty()) commandLine += " -InstallDir \"" + installDir + "\"";
-    if (scope == "machine") commandLine += " -Scope Machine";
-    else if (scope == "user") commandLine += " -Scope User";
+    if (scope == "machine") commandLine += " -Scope machine";
+    else if (scope == "user") commandLine += " -Scope user";
     if (noPath) commandLine += " -NoPath";
     if (quiet) commandLine += " -Quiet";
 
     if (!quiet) std::cout << "Apex3 kuruluyor...\n\n";
     int code = SelfExtract::run(commandLine);
     if (code < 0) {
-        std::cerr << "apex3: kurulum betigi calistirilamadi: " << powershell << "\n";
+        std::cerr << "apex3: kurulum betigi calistirilamadi: " << runner << "\n";
     }
 
     // Gecici acma dizini; betik dosyalari kopyaladiktan sonra silinebilir.
     for (int attempt = 0; attempt < 10 && fs::exists(stage); ++attempt) {
         fs::removeDirectoryRecursive(stage);
-        if (fs::exists(stage)) Sleep(200);
+        if (fs::exists(stage)) platform::sleepMs(200);
     }
 
     if (!quiet && code == 0) {
         std::cout << "\nApex3 kuruldu. Yeni bir terminalde 'apex3 version' deneyin.\n";
     }
-    if (SelfExtract::launchedInFreshConsole()) {
+    // "Taze konsol" sezgisi yerine deterministik kural: hic secenek verilmemis
+    // (yani kullanici dosyaya cift tiklamis) ve stdin bir konsolsa pencere
+    // acik birakilir; kabuktan/CI'dan cagrilan surec stdin'i konsol bulamaz
+    // ya da secenek tasir, boylece otomasyon beklemez.
+    if (args.empty() && SelfExtract::looksInteractive()) {
         std::cout << "\nKapatmak icin bir tusa basin...";
         std::cin.get();
     }
@@ -577,15 +632,6 @@ struct Finding {
     Level level;
     std::string text;
 };
-
-int levelRank(Level level) {
-    switch (level) {
-    case kCritical: return 3;
-    case kWarn: return 2;
-    case kInfo: return 1;
-    default: return 0;
-    }
-}
 
 const char* levelTag(Level level) {
     switch (level) {

@@ -37,9 +37,16 @@ ham kaynak istemciye asla gönderilmez.
   erişim logu, `errors detail`, kimlik anahtarı, `apex3 audit`
 - **Faz 15 — `db` namespace + imzalı session:** ✅ sqlite/odbc/mysql
   (PDO benzeri), HMAC-SHA256 imzalı cookie
+- **Faz 16–17 — Tek dosyalık ikili + kendini kuran kurulum:** ✅
+  `Apex3-Setup-<surum>-<arch>.exe` paketi kendi kendine açar; dokümanlar ve
+  örnekler ikilinin içindedir (`apex3 help` / `apex3 examples`)
+- **Faz 18 — Ortak sistem/soket katmanı + Linux (POSIX):** ✅ aynı çekirdek
+  win32/win64/**POSIX** için derlenir; `platform`, `net` soyutlamaları,
+  POSIX `Fs`/`Http`/`SelfExtract` dalları, C++ dizisiyle gömme, Linux
+  paketi (`installer/build-linux.sh`)
 
-**204 birim testi, 0 hata** (win32 + win64 derlemelerinde); motor paritesi
-(VM ≡ ağaç) dahil.
+**210 birim testi, 0 hata** (win32 + win64 + POSIX derlemelerinde); motor
+paritesi (VM ≡ ağaç) dahil.
 
 Ayrıntılar: [docs/roadmap.md](docs/roadmap.md), [docs/language.md](docs/language.md),
 [docs/database.md](docs/database.md), [docs/packages.md](docs/packages.md).
@@ -47,8 +54,11 @@ Ayrıntılar: [docs/roadmap.md](docs/roadmap.md), [docs/language.md](docs/langua
 ## Gereksinimler
 
 - Windows 10+ (win64 paketi için; win32 paketi eski Windows'larda da çalışır)
-- Derleme için MSYS2 (UCRT64 + i686 mingw-w64 toolchain) ve CMake 3.10+
-- PowerShell önerilir
+  veya Linux (POSIX) — kaynak aynıdır, yalnız derleyici `_WIN32` tanımlamıyor
+- Derleme için MSYS2 (UCRT64 + i686 mingw-w64 toolchain) ve CMake 3.10+;
+  POSIX derlemesi için MSYS2 `usr` ortamı (`pacman -S msys2-devel make cmake`)
+  ya da gerçek Linux'ta gcc + make + cmake
+- PowerShell önerilir (yalnızca Windows betikleri için)
 
 ## Derleme
 
@@ -92,6 +102,26 @@ tek DLL'ler Windows'un kendisininkilerdir (`KERNEL32`, `WS2_32`, `WININET`,
 `ODBC32`, UCRT/msvcrt) — bunlar her makinede vardır. `APEX3_STATIC_EXE=OFF`
 verilirse eski davranışına dönülür ve CMake runtime DLL'lerini çıktı dizinine
 kopyalar.
+
+### Linux / POSIX derlemesi
+
+Hedef platform derleyicinin `_WIN32` tanımlayıp tanımlamadığına göre
+belirlenir; CMake tarafında ek bir seçenek gerekmez:
+
+```sh
+cmake -S . -B build-linux -DCMAKE_BUILD_TYPE=Release
+cmake --build build-linux -j"$(nproc)"
+./build-linux/bin/apex3_tests        # 210 test, 0 hata
+./build-linux/bin/apex3 help
+```
+
+- `unixODBC` kurulu değilse ODBC sürücüsü kapanır (`APEX3_NO_ODBC`); sqlite
+  ve mysql (MariaDB connector varsa) etkilenmez.
+- Paketleme: `sh installer/build-linux.sh -BuildDir build-linux`
+  → `dist/apex3-<surum>-linux-x64.tar.gz` (arch'leri `uname -m`'ye göre
+  `-Arch linux-aarch64` gibi verilebilir).
+- Windows tarafında olduğu gibi dokümanlar ve örnekler ikilinin içindedir
+  (POSIX'te C++ dizisi olarak gömülür, `.rc` değil).
 
 ## Kullanım
 
@@ -194,10 +224,15 @@ powershell -ExecutionPolicy Bypass -File installer\build-installer.ps1
   (GUI) da üretilir
 
 Kurulum dosyası, exe'nin sonuna eklenen bir ZIP ve 16 baytlık kuyruktan
-ibarettir (`[exe][zip][imza + boyut]`); kendi kendini açar: exe bölgesi
-`bin\apex3.exe` olur, ZIP ise docs/examples/include/install.ps1 olarak yanına
-yayılır. Yani indirilen **tek dosya** kurulmaya yeter; ZIP hâlâ alternatif
-olarak paketin içindedir.
+ibarettir (`[exe][zip][imza + boyut]`); kendi kendini açar: exe çalışırken
+ZIP tüm paketi (`bin` dahil) olarak yanına yayılır. Yani indirilen **tek
+dosya** kurulmaya yeter — ister çift tıklansın, ister 7-Zip ile elle açılıp
+`Install.cmd` çalıştırılsın. ZIP hâlâ alternatif olarak paketin içindedir.
+
+Kurulum Başlat menüsüne `Apex3` (komut satırı), `Apex3 Docs` ve
+`Uninstall Apex3` kısayollarını ekler; üçü de projenin logosunu
+(`Apex3_logo.ico`) kullanır. Logo ayrıca EXE'ye gömülüdür: Explorer, konsol
+penceresi ve kendini açan kurulum dosyası aynı simgeyi gösterir.
 
 Arşivdeki `bin\` klasöründe **yalnız `apex3.exe`** vardır; her şey dosyanın
 içindedir: SQLite, gzip, imzalı session, rate limit, denetim. Veritabanına
@@ -225,6 +260,19 @@ powershell -ExecutionPolicy Bypass -File "$env:LOCALAPPDATA\Programs\Apex3\unins
 Kurulum; dosyaları hedef dize kopyalar, `bin`'i PATH'e ekler (User veya
 Machine), Başlat menüsü kısayolları ve kayıt defteri kaldırma kaydı oluşturur.
 
+### Linux paketi
+
+```sh
+tar -xzf apex3-0.1.0-linux-x64.tar.gz
+sh apex3-0.1.0-linux-x64/install.sh            # --install-dir /opt/apex3 --scope machine vb.
+apex3 version      # yeni oturumda (PATH ~/.profile'a yazılır)
+```
+
+Kaldırma: `sh ~/.local/opt/apex3/uninstall.sh` (kullanıcı kapsamı) veya
+`sudo sh /opt/apex3/uninstall.sh` (machine kapsamı). `install.sh`/`uninstall.sh`
+`-InstallDir`, `-Scope user|machine`, `-NoPath` ve `-Quiet` bayraklarını
+`install.ps1` ile aynı adlarla kabul eder.
+
 ## Testler
 
 ```powershell
@@ -233,10 +281,17 @@ build\bin\apex3_tests.exe
 ctest --test-dir build --output-on-failure
 ```
 
+POSIX tarafında aynı test ikili çalışır:
+
+```sh
+cmake --build build-linux && ./build-linux/bin/apex3_tests
+```
+
 ## Proje Yapısı
 
 ```
-src/common/     Kaynak, diagnostik, XML, Fs (Win32), Sha256, Hmac, Db, Http (WinINet)
+src/common/     Kaynak, diagnostik, XML, Fs, Sha256, Hmac, Db, Http, Platform
+src/net/        Ortak soket katmanı (WinSock <-> BSD): dinle/kabul et/bağlan
 src/config/     config.xml yapılandırması
 src/template/   HTML <-> <apex3> şablon tarayıcı
 src/lexer/      Kod tokenizer (Token, Lexer)
@@ -244,7 +299,7 @@ src/ast/        Soyut sözdizimi ağacı düğümleri
 src/parser/     Özyinelemeli iniş parser + şablon->program
 src/interp/     Tree-walking interpreter + Renderer + Session (canlı runtime)
 src/vm/         Bytecode derleyici, yığın VM, GC, stdlib (varsayılan motor)
-src/server/     HTTP sunucusu (WinSock), router, Security (red listesi/rate limit)
+src/server/     HTTP sunucusu (net katmanı üzerinde), router, Security
 src/packages/   Paket yöneticisi (manifest, registry, lock, arşiv, manager)
 src/runtime/    Public C ABI (include/apex3/apex3.h)
 third_party/miniz/   Gömülü ZIP

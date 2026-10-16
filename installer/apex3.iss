@@ -21,6 +21,9 @@ AppName={#MyAppName}
 AppVersion={#MyAppVersion}
 AppPublisher={#MyAppPublisher}
 AppPublisherURL={#MyAppURL}
+; Katalog ikonu (Setup penceresi, programlar listesi, kaldirma).
+SetupIconFile=..\Apex3_logo.ico
+UninstallDisplayIcon={app}\bin\{#MyExeName}
 DefaultDirName={autopf}\{#MyAppName}
 DefaultGroupName={#MyAppName}
 DisableProgramGroupPage=yes
@@ -47,7 +50,8 @@ Name: "desktopicon"; Description: "Masaustu kisayolu olustur"; GroupDescription:
 Source: "{#StageDir}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
 
 [Icons]
-Name: "{group}\Apex3 Docs"; Filename: "{app}\docs"
+Name: "{group}\Apex3"; Filename: "{app}\bin\{#MyExeName}"; WorkingDir: "{app}\bin"
+Name: "{group}\Apex3 Docs"; Filename: "{app}\docs"; IconFilename: "{app}\Apex3_logo.ico"
 Name: "{group}\Uninstall {#MyAppName}"; Filename: "{uninstallexe}"
 Name: "{autodesktop}\Apex3"; Filename: "{app}\bin\{#MyExeName}"; Tasks: desktopicon
 

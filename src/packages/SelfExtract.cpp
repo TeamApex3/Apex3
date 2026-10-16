@@ -1,10 +1,20 @@
 #include "packages/SelfExtract.h"
 
+#ifdef _WIN32
 #define WIN32_LEAN_AND_MEAN
 #ifndef NOMINMAX
 #define NOMINMAX
 #endif
 #include <windows.h>
+#else
+#include <cerrno>
+#include <sys/wait.h>
+#include <unistd.h>
+#if defined(__APPLE__)
+#include <cstdint>
+#include <mach-o/dyld.h>
+#endif
+#endif
 
 #include <cstdint>
 #include <cstring>
@@ -35,6 +45,8 @@ void writeU32(std::string& out, std::uint32_t value) {
 
 } // namespace
 
+#ifdef _WIN32
+
 bool SelfExtract::selfPath(std::string& out) {
     std::vector<char> buffer(512);
     for (;;) {
@@ -49,6 +61,37 @@ bool SelfExtract::selfPath(std::string& out) {
         buffer.resize(buffer.size() * 2);
     }
 }
+
+#else // !_WIN32
+
+bool SelfExtract::selfPath(std::string& out) {
+#if defined(__APPLE__)
+    // macOS: _NSGetExecutablePath iki kez cagrilir; ilki boyutu ogretir.
+    uint32_t size = 0;
+    ::_NSGetExecutablePath(NULL, &size);
+    if (size == 0) return false;
+    std::vector<char> buffer(static_cast<std::size_t>(size) + 1);
+    if (::_NSGetExecutablePath(&buffer[0], &size) != 0) return false;
+    out.assign(&buffer[0]);
+    return !out.empty();
+#else
+    // Linux: /proc/self/exe bir symlink'tir; cozuldugunde calistirilir
+    // gercek ikili (ornegin paket icinden calisilan apx3)disarida gosterir.
+    std::vector<char> buffer(512);
+    for (;;) {
+        ssize_t len = ::readlink("/proc/self/exe", &buffer[0], buffer.size());
+        if (len < 0) return false;
+        // readlink sonlandirma eklemez; tampon sigdiysa deger tamdir.
+        if (static_cast<std::size_t>(len) < buffer.size()) {
+            out.assign(&buffer[0], static_cast<std::size_t>(len));
+            return true;
+        }
+        buffer.resize(buffer.size() * 2);
+    }
+#endif
+}
+
+#endif // _WIN32
 
 bool SelfExtract::hasPayload(const std::string& selfPath) {
     std::string exeBytes;
@@ -113,6 +156,8 @@ bool SelfExtract::extract(const std::string& selfPath,
     return PackageArchive::extractFromMemory(zipBytes, destDir, error);
 }
 
+#ifdef _WIN32
+
 int SelfExtract::run(const std::string& commandLine) {
     std::vector<char> buffer(commandLine.begin(), commandLine.end());
     buffer.push_back('\0');
@@ -138,9 +183,45 @@ int SelfExtract::run(const std::string& commandLine) {
     return static_cast<int>(code);
 }
 
-bool SelfExtract::launchedInFreshConsole() {
-    DWORD processes[2] = {0, 0};
-    return GetConsoleProcessList(processes, 2) == 1;
+#else // !_WIN32
+
+int SelfExtract::run(const std::string& commandLine) {
+    // Windows'taki "tek komut satiri" burada kabuga devredilir; kurulum
+    // betiginin kendisi de shell-söz konusu oldugundan uygun karsiliktir.
+    char* arguments[4];
+    arguments[0] = const_cast<char*>("/bin/sh");
+    arguments[1] = const_cast<char*>("-c");
+    arguments[2] = const_cast<char*>(commandLine.c_str());
+    arguments[3] = NULL;
+
+    pid_t child = ::fork();
+    if (child < 0) return -1;
+    if (child == 0) {
+        ::execv("/bin/sh", arguments);
+        _exit(127);  // exec buraya indiyse basarisizdir
+    }
+
+    int status = 0;
+    while (::waitpid(child, &status, 0) < 0) {
+        if (errno != EINTR) return -1;
+    }
+    if (WIFEXITED(status)) return WEXITSTATUS(status);
+    return -1;
+}
+
+#endif // _WIN32
+
+bool SelfExtract::looksInteractive() {
+#ifdef _WIN32
+    HANDLE input = GetStdHandle(STD_INPUT_HANDLE);
+    if (input == NULL || input == INVALID_HANDLE_VALUE) return false;
+    return GetFileType(input) == FILE_TYPE_CHAR;
+#else
+    // POSIX karsiligi: stdin bir terminal mi? (Kabuktan cagrilan surec de
+    // terminal oldugundan bu deger, "hic secenek verilmemis" kosuluyla
+    // birlikte anlamlidir.)
+    return ::isatty(STDIN_FILENO) != 0;
+#endif
 }
 
 bool SelfExtract::buildPayload(const std::string& exeBytes,

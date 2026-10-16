@@ -1,8 +1,15 @@
 #include "common/Http.h"
 
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 
+#include "common/Fs.h"
+
+#ifdef _WIN32
+// Windows: paket indirmeleri icin (IE/WinINet yonlendirme, chunked ve
+// sikistirma cozumunu birlikte getirir; IE proxy ayarlari da uygulanir).
+// Sadece `apex3` icin kullanilir, cekirdege bagli degildir.
 #ifndef WIN32_LEAN_AND_MEAN
 #define WIN32_LEAN_AND_MEAN
 #endif
@@ -11,14 +18,19 @@
 #endif
 #include <windows.h>
 #include <wininet.h>
-
-#include "common/Fs.h"
+#else
+// POSIX: istemci ortak soket katmani (net::) uzerinden kurulur; TLS destegi
+// Faz 19'da OpenSSL ile iki platformda birden gelir.
+#include "net/NetSocket.h"
+#endif
 
 namespace apex3 {
 
 namespace {
 
 const char* kUserAgent = "Apex3-PackageManager/0.1";
+
+#ifdef _WIN32
 
 class InternetHandle {
 public:
@@ -55,6 +67,8 @@ int queryStatus(HINTERNET request) {
     return 0;
 }
 
+#endif // _WIN32
+
 // True when the caller already supplied a Content-Type header line.
 bool hasContentType(const std::string& headerLines) {
     std::string lower;
@@ -68,6 +82,8 @@ bool hasContentType(const std::string& headerLines) {
 }
 
 } // namespace
+
+#ifdef _WIN32
 
 HttpResponse Http::request(const std::string& method, const std::string& url,
                            const std::string& body,
@@ -252,6 +268,235 @@ bool Http::downloadToFile(const std::string& url, const std::string& destPath,
     std::fclose(file);
     return ok;
 }
+
+#else // !_WIN32
+
+namespace {
+
+struct UrlTarget {
+    std::string host;
+    int port = 80;
+    std::string path = "/";
+    bool secure = false;
+};
+
+std::string asciiLower(const std::string& value) {
+    std::string out = value;
+    for (std::size_t i = 0; i < out.size(); ++i) {
+        if (out[i] >= 'A' && out[i] <= 'Z') {
+            out[i] = static_cast<char>(out[i] + ('a' - 'A'));
+        }
+    }
+    return out;
+}
+
+// "http[s]://host[:port]/yol" -> parcalar. IPv6 kose parantezli adresler ve
+// kimlik bilgisi iceren ("kullanici:sifre@host") otoriteler de kabul edilir.
+bool parseUrl(const std::string& url, UrlTarget& out) {
+    std::size_t schemeEnd = url.find("://");
+    if (schemeEnd == std::string::npos) return false;
+    std::string scheme = asciiLower(url.substr(0, schemeEnd));
+    if (scheme != "http" && scheme != "https") return false;
+    out.secure = (scheme == "https");
+    out.port = out.secure ? 443 : 80;
+
+    std::size_t hostStart = schemeEnd + 3;
+    std::size_t pathStart = url.find('/', hostStart);
+    std::string authority = pathStart == std::string::npos
+                                ? url.substr(hostStart)
+                                : url.substr(hostStart, pathStart - hostStart);
+    out.path = pathStart == std::string::npos ? "/" : url.substr(pathStart);
+    if (out.path.empty()) out.path = "/";
+
+    std::size_t at = authority.rfind('@');
+    if (at != std::string::npos) authority = authority.substr(at + 1);
+
+    bool bracketed = !authority.empty() && authority[0] == '[';
+    std::size_t colon = bracketed ? authority.rfind("]:") : authority.rfind(':');
+    if (colon != std::string::npos) {
+        std::size_t digits = colon + (bracketed ? 2 : 1);
+        out.port = std::atoi(authority.substr(digits).c_str());
+        authority = bracketed ? authority.substr(0, colon + 1)
+                              : authority.substr(0, colon);
+    }
+    if (out.port <= 0 || out.port > 65535) return false;
+    out.host = authority;
+    return !out.host.empty();
+}
+
+// Transfer-Encoding: chunked govdesini cozer.
+std::string decodeChunked(const std::string& raw) {
+    std::string out;
+    std::size_t pos = 0;
+    while (pos < raw.size()) {
+        std::size_t lineEnd = raw.find("\r\n", pos);
+        if (lineEnd == std::string::npos) break;
+        std::string sizeText = raw.substr(pos, lineEnd - pos);
+        std::size_t semicolon = sizeText.find(';');
+        if (semicolon != std::string::npos) sizeText = sizeText.substr(0, semicolon);
+        unsigned long size = std::strtoul(sizeText.c_str(), NULL, 16);
+        if (size == 0) break;
+        pos = lineEnd + 2;
+        if (pos + size > raw.size()) {
+            size = static_cast<unsigned long>(raw.size() - pos);
+        }
+        out.append(raw, pos, static_cast<std::size_t>(size));
+        pos += static_cast<std::size_t>(size) + 2;  // chunk sonundaki \r\n
+    }
+    return out;
+}
+
+// Tek baglanti uzerinden istegi cevirir. WinINet karsiligiyla ayni yuzey:
+// yonlendirme takibi, chunked govde cozumu, 4xx/5xx icin "HTTP status N".
+HttpResponse perform(const std::string& method, const std::string& url,
+                     const std::string& body, const std::string& headerLines) {
+    HttpResponse response;
+
+    std::string currentUrl = url;
+    for (int redirect = 0; redirect <= 5; ++redirect) {
+        UrlTarget target;
+        if (!parseUrl(currentUrl, target)) {
+            response.error = "invalid URL: " + currentUrl;
+            return response;
+        }
+        if (target.secure) {
+            response.error =
+                "https is not supported by this build (TLS support is disabled)";
+            return response;
+        }
+
+        std::string connectError;
+        net::Handle socket = net::connectTcp(target.host, target.port, connectError);
+        if (socket == net::kInvalid) {
+            response.error =
+                "cannot connect to " + target.host + ": " + connectError;
+            return response;
+        }
+        net::setReceiveTimeout(socket, 30000);
+
+        std::string extra = headerLines;
+        std::string request = method + " " + target.path + " HTTP/1.1\r\n";
+        request += "Host: " + target.host + "\r\n";
+        request += "User-Agent: ";
+        request += kUserAgent;
+        request += "\r\nAccept: */*\r\nConnection: close\r\n";
+        if (!body.empty() && !hasContentType(extra)) {
+            if (!extra.empty()) {
+                request += extra;
+                request += "\r\n";
+                extra.clear();
+            }
+            request += "Content-Type: application/x-www-form-urlencoded\r\n";
+        }
+        if (!extra.empty()) {
+            request += extra;
+            request += "\r\n";
+        }
+        request += "Content-Length: " + std::to_string(body.size()) + "\r\n\r\n";
+        request += body;
+
+        if (!net::sendAll(socket, request.data(), request.size())) {
+            net::closeHandle(socket);
+            response.error = "request send failed: " + currentUrl;
+            return response;
+        }
+
+        std::string raw;
+        char buffer[8192];
+        for (;;) {
+            int n = net::receive(socket, buffer, static_cast<int>(sizeof(buffer)));
+            if (n <= 0) break;
+            raw.append(buffer, static_cast<std::size_t>(n));
+        }
+        net::closeHandle(socket);
+
+        std::size_t headEnd = raw.find("\r\n\r\n");
+        if (headEnd == std::string::npos || raw.size() < 12) {
+            response.error = "malformed HTTP response from: " + currentUrl;
+            return response;
+        }
+        std::string head = raw.substr(0, headEnd);
+        std::string content = raw.substr(headEnd + 4);
+
+        std::size_t lineEnd = head.find("\r\n");
+        std::string statusLine = head.substr(
+            0, lineEnd == std::string::npos ? head.size() : lineEnd);
+        std::size_t firstSpace = statusLine.find(' ');
+        if (firstSpace == std::string::npos) {
+            response.error = "malformed HTTP status line from: " + currentUrl;
+            return response;
+        }
+        int status = std::atoi(statusLine.c_str() + firstSpace + 1);
+
+        std::string lowerHead = asciiLower(head);
+        if (lowerHead.find("\r\ntransfer-encoding:") != std::string::npos &&
+            lowerHead.find("chunked") != std::string::npos) {
+            content = decodeChunked(content);
+        }
+
+        if (status >= 300 && status < 400) {
+            std::size_t location = lowerHead.find("\r\nlocation:");
+            if (location != std::string::npos) {
+                std::size_t valueStart = head.find(':', location) + 1;
+                std::size_t valueEnd = head.find("\r\n", valueStart);
+                std::string next = head.substr(
+                    valueStart, valueEnd == std::string::npos
+                                    ? std::string::npos
+                                    : valueEnd - valueStart);
+                while (!next.empty() && (next[0] == ' ' || next[0] == '\t')) {
+                    next.erase(0, 1);
+                }
+                if (!next.empty()) {
+                    // Goleli yonlendirme ("/yol") mevcut otorite uzerine yazilir.
+                    currentUrl = next[0] == '/'
+                                     ? "http://" + target.host + next
+                                     : next;
+                    continue;
+                }
+            }
+        }
+
+        response.status = status;
+        response.body = content;
+        if (status >= 400) {
+            response.error = "HTTP status " + std::to_string(status);
+            return response;
+        }
+        response.ok = true;
+        return response;
+    }
+
+    response.error = "too many redirects: " + url;
+    return response;
+}
+
+} // namespace
+
+HttpResponse Http::request(const std::string& method, const std::string& url,
+                           const std::string& body,
+                           const std::string& headerLines) {
+    return perform(method, url, body, headerLines);
+}
+
+HttpResponse Http::get(const std::string& url) {
+    return perform("GET", url, std::string(), std::string());
+}
+
+bool Http::downloadToFile(const std::string& url, const std::string& destPath,
+                          std::string& error) {
+    HttpResponse response = perform("GET", url, std::string(), std::string());
+    if (!response.ok) {
+        error = response.error.empty() ? "download failed: " + url : response.error;
+        return false;
+    }
+    if (!fs::writeFileBytes(destPath, response.body)) {
+        error = "cannot write target file: " + destPath;
+        return false;
+    }
+    return true;
+}
+
+#endif // _WIN32
 
 std::string urlDecode(const std::string& value) {
     std::string out;

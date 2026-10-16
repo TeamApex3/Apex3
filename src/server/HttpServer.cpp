@@ -1,13 +1,7 @@
 #include "server/HttpServer.h"
 
-#ifndef WIN32_LEAN_AND_MEAN
-#define WIN32_LEAN_AND_MEAN
-#endif
-#ifndef NOMINMAX
-#define NOMINMAX
-#endif
-#include <winsock2.h>
-#include <ws2tcpip.h>
+#include "common/Platform.h"
+#include "net/NetSocket.h"
 
 #include <cstdio>
 #include <cstdlib>
@@ -47,18 +41,6 @@ std::string consoleScript() {
     return s.str();
 }
 
-bool ensureWsa(std::string& error) {
-    static bool done = false;
-    if (done) return true;
-    WSADATA data;
-    if (WSAStartup(MAKEWORD(2, 2), &data) != 0) {
-        error = "WSAStartup failed";
-        return false;
-    }
-    done = true;
-    return true;
-}
-
 std::string lowerAscii(const std::string& value) {
     std::string out = value;
     for (std::size_t i = 0; i < out.size(); ++i) {
@@ -82,7 +64,7 @@ std::string escapeHtml(const std::string& value) {
 // Reads one full request (headers + Content-Length body). Returns 0 on
 // success, a positive HTTP status to answer before closing (400/413), or -1
 // when the client vanished (close silently).
-int readRequest(SOCKET client, std::string& raw, std::string& detail) {
+int readRequest(net::Handle client, std::string& raw, std::string& detail) {
     const std::size_t kMaxHeader = 64 * 1024;
     const std::size_t kMaxBody = 8 * 1024 * 1024;
     char buffer[4096];
@@ -108,7 +90,7 @@ int readRequest(SOCKET client, std::string& raw, std::string& detail) {
             }
             std::size_t total = headerEnd + 4 + contentLength;
             while (raw.size() < total) {
-                int n = recv(client, buffer, static_cast<int>(sizeof(buffer)), 0);
+                int n = net::receive(client, buffer, static_cast<int>(sizeof(buffer)));
                 if (n > 0) {
                     raw.append(buffer, static_cast<std::size_t>(n));
                     continue;
@@ -124,7 +106,7 @@ int readRequest(SOCKET client, std::string& raw, std::string& detail) {
             detail = "request headers too large";
             return 413;
         }
-        int n = recv(client, buffer, static_cast<int>(sizeof(buffer)), 0);
+        int n = net::receive(client, buffer, static_cast<int>(sizeof(buffer)));
         if (n > 0) {
             raw.append(buffer, static_cast<std::size_t>(n));
             continue;
@@ -135,36 +117,13 @@ int readRequest(SOCKET client, std::string& raw, std::string& detail) {
     }
 }
 
-bool sendAll(SOCKET socket, const char* data, std::size_t length) {
-    std::size_t sent = 0;
-    while (sent < length) {
-        int n = send(socket, data + sent, static_cast<int>(length - sent), 0);
-        if (n <= 0) return false;
-        sent += static_cast<std::size_t>(n);
-    }
-    return true;
-}
-
-// Peer address of the connection (IPv4 dotted quad, or "unknown").
-std::string peerAddress(SOCKET socket) {
-    sockaddr_in address;
-    std::memset(&address, 0, sizeof(address));
-    int length = sizeof(address);
-    if (getpeername(socket, reinterpret_cast<sockaddr*>(&address), &length) != 0) {
-        return std::string();
-    }
-    char buffer[INET_ADDRSTRLEN];
-    if (inet_ntop(AF_INET, &address.sin_addr, buffer, sizeof(buffer)) == NULL) {
-        return std::string();
-    }
-    return std::string(buffer);
-}
-
+// İki olay arasında geçen süreyi milisaniye cinsinden ölçer (rate limit ve
+// erişim logundaki süre için).
 long long monotonicSeconds() {
-    return static_cast<long long>(GetTickCount64() / 1000ULL);
+    return platform::monotonicMilliseconds() / 1000;
 }
 
-void sendResponse(SOCKET socket, const ServerResponse& response,
+void sendResponse(net::Handle socket, const ServerResponse& response,
                   const HttpRequest& request, const Config& config) {
     ServerResponse prepared = finalizeResponse(response, request, config);
 
@@ -181,14 +140,14 @@ void sendResponse(SOCKET socket, const ServerResponse& response,
     if (!hasLength) out << "Content-Length: " << prepared.body.size() << "\r\n";
     out << "Connection: close\r\n\r\n";
     std::string head = out.str();
-    if (!sendAll(socket, head.data(), head.size())) return;
+    if (!net::sendAll(socket, head.data(), head.size())) return;
     if (!prepared.head && !prepared.body.empty()) {
-        sendAll(socket, prepared.body.data(), prepared.body.size());
+        net::sendAll(socket, prepared.body.data(), prepared.body.size());
     }
 }
 
 // Small pre-routing error page (malformed request, throttled client, ...).
-void sendRaw(SOCKET socket, int status, const std::string& detail,
+void sendRaw(net::Handle socket, int status, const std::string& detail,
              const HttpRequest& request, const Config& config) {
     ServerResponse response;
     response.status = status;
@@ -412,58 +371,11 @@ HttpServer::HttpServer()
 HttpServer::~HttpServer() { stop(); }
 
 bool HttpServer::start(const std::string& host, int port, std::string& error) {
-    if (!ensureWsa(error)) return false;
-
-    SOCKET s = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
-    if (s == INVALID_SOCKET) {
-        error = "socket() failed (" + std::to_string(WSAGetLastError()) + ")";
+    std::string socketError;
+    net::Handle s = net::listenTcp(host, port, boundPort_, socketError);
+    if (s == net::kInvalid) {
+        error = socketError;
         return false;
-    }
-
-    BOOL reuse = TRUE;
-    setsockopt(s, SOL_SOCKET, SO_REUSEADDR, reinterpret_cast<const char*>(&reuse),
-               sizeof(reuse));
-
-    sockaddr_in addr;
-    std::memset(&addr, 0, sizeof(addr));
-    addr.sin_family = AF_INET;
-    addr.sin_port = htons(static_cast<u_short>(port));
-    if (host.empty() || host == "0.0.0.0" || host == "*") {
-        addr.sin_addr.s_addr = htonl(INADDR_ANY);
-    } else {
-        unsigned long ip = inet_addr(host.c_str());
-        if (ip == INADDR_NONE) {
-            struct hostent* entry = gethostbyname(host.c_str());
-            if (entry == NULL || entry->h_addr_list[0] == NULL) {
-                closesocket(s);
-                error = "cannot resolve host '" + host + "'";
-                return false;
-            }
-            std::memcpy(&addr.sin_addr, entry->h_addr_list[0],
-                        static_cast<std::size_t>(entry->h_length));
-        } else {
-            addr.sin_addr.s_addr = ip;
-        }
-    }
-
-    int rc = bind(s, reinterpret_cast<const sockaddr*>(&addr), sizeof(addr));
-    if (rc == SOCKET_ERROR) {
-        closesocket(s);
-        error = "bind() failed (" + std::to_string(WSAGetLastError()) + ")";
-        return false;
-    }
-    if (listen(s, 16) == SOCKET_ERROR) {
-        closesocket(s);
-        error = "listen() failed (" + std::to_string(WSAGetLastError()) + ")";
-        return false;
-    }
-
-    sockaddr_in bound;
-    int boundLength = sizeof(bound);
-    if (getsockname(s, reinterpret_cast<sockaddr*>(&bound), &boundLength) == 0) {
-        boundPort_ = ntohs(bound.sin_port);
-    } else {
-        boundPort_ = port;
     }
 
     listenSocket_ = static_cast<unsigned long long>(s);
@@ -475,7 +387,7 @@ bool HttpServer::start(const std::string& host, int port, std::string& error) {
 void HttpServer::stop() {
     running_ = false;
     if (listening_) {
-        closesocket(static_cast<SOCKET>(listenSocket_));
+        net::closeHandle(static_cast<net::Handle>(listenSocket_));
         listening_ = false;
         listenSocket_ = 0;
         boundPort_ = 0;
@@ -488,7 +400,7 @@ bool HttpServer::serve(const std::string& root, const Config& config,
         error = "server is not listening";
         return false;
     }
-    SOCKET listenSocket = static_cast<SOCKET>(listenSocket_);
+    net::Handle listenSocket = static_cast<net::Handle>(listenSocket_);
     running_ = true;
 
     if (config.log.enabled && !config.log.file.empty()) {
@@ -501,34 +413,21 @@ bool HttpServer::serve(const std::string& root, const Config& config,
     }
 
     while (running_) {
-        fd_set readSet;
-        FD_ZERO(&readSet);
-        FD_SET(listenSocket, &readSet);
-        timeval timeout;
-        timeout.tv_sec = 0;
-        timeout.tv_usec = 250000; // wake up every 250ms so stop() is noticed
+        // 250ms'de bir uyanip stop()'un gorulmesini saglar.
+        if (!net::waitReadable(listenSocket, 250)) continue;
 
-        int sel = select(0, &readSet, NULL, NULL, &timeout);
-        if (sel == SOCKET_ERROR) {
-            if (!running_) break;
-            error = "select() failed (" + std::to_string(WSAGetLastError()) + ")";
-            return false;
-        }
-        if (sel == 0) continue;
-
-        SOCKET client = accept(listenSocket, NULL, NULL);
-        if (client == INVALID_SOCKET) {
+        std::string acceptError;
+        net::Handle client = net::accept(listenSocket, acceptError);
+        if (client == net::kInvalid) {
             if (!running_) break;
             continue;
         }
 
-        DWORD receiveTimeout = 10000; // a stalled client cannot hang the server
-        setsockopt(client, SOL_SOCKET, SO_RCVTIMEO,
-                   reinterpret_cast<const char*>(&receiveTimeout),
-                   sizeof(receiveTimeout));
+        // Zaman asimli bir istemci sunucuyu kilitleyemez.
+        net::setReceiveTimeout(client, 10000);
 
         handleClient(static_cast<unsigned long long>(client), root, config);
-        closesocket(client);
+        net::closeHandle(client);
     }
 
     if (logStream_.is_open()) logStream_.close();
@@ -542,7 +441,7 @@ void HttpServer::writeAccessLog(const std::string& client,
     bool combined = config.log.format == "combined";
     std::time_t now = std::time(NULL);
     std::tm brokenDown;
-    localtime_s(&brokenDown, &now);
+    platform::localTime(now, brokenDown);
     char timestamp[64];
     std::strftime(timestamp, sizeof(timestamp), "%d/%b/%Y:%H:%M:%S %z",
                   &brokenDown);
@@ -567,9 +466,9 @@ void HttpServer::writeAccessLog(const std::string& client,
 
 void HttpServer::handleClient(unsigned long long clientHandle,
                               const std::string& root, const Config& config) {
-    SOCKET client = static_cast<SOCKET>(clientHandle);
-    std::string clientAddress = peerAddress(client);
-    std::string started = std::to_string(GetTickCount64());
+    net::Handle client = static_cast<net::Handle>(clientHandle);
+    std::string clientAddress = net::peerAddress(client);
+    std::string started = std::to_string(platform::monotonicMilliseconds());
 
     std::string raw;
     std::string detail;
@@ -617,7 +516,7 @@ void HttpServer::handleClient(unsigned long long clientHandle,
     sendResponse(client, response, request, config);
 
     long long millis =
-        static_cast<long long>(GetTickCount64()) -
+        platform::monotonicMilliseconds() -
         std::strtoull(started.c_str(), NULL, 10);
     writeAccessLog(clientAddress, request, response.status, response.body.size(),
                    millis, config);

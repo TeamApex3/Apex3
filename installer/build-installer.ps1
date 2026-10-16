@@ -88,6 +88,8 @@ foreach ($Target in $Targets) {
     Copy-Item -Force -Path (Join-Path $Root "installer\uninstall.ps1") -Destination $Stage
     Copy-Item -Force -Path (Join-Path $Root "installer\Install.cmd") -Destination $Stage
     Copy-Item -Force -Path (Join-Path $Root "installer\Uninstall.cmd") -Destination $Stage
+    # Kisayollarin ve kurulum dosyasinin simgesi de pakete gider.
+    Copy-Item -Force -Path (Join-Path $Root "Apex3_logo.ico") -Destination $Stage
     Set-Content -Path (Join-Path $Stage "VERSION") -Value $Version -Encoding ASCII
     Set-Content -Path (Join-Path $Stage "ARCH") -Value $ArchName -Encoding ASCII
 
@@ -106,8 +108,10 @@ foreach ($Target in $Targets) {
 
     # --- Tek dosya kurulum: exe + paket ZIP'i + kuyruk -----------------------
     # `Apex3-Setup-<surum>-<arch>.exe` kendi kendine acilir: exe bolgesi
-    # bin\apex3.exe olur, ZIP bolgesi docs/ornekler/install.ps1 olarak yanina
-    # yayilir. ZIP, bin\apex3.exe'yi bilerek icermez - o zaten dosyanin kendisi.
+    # calisirken, ZIP bolgesi tum paketi (bin dahil) olarak yanina yayilir.
+    # `bin\apex3.exe` ZIP'te de bulunur: dosya 7-Zip/Rar ile elle acilip
+    # Install.cmd calistirildiginda da kurulum eksiksizdir; kendiliinden
+    # acildiginda SelfExtract ayni exe'yi zaten yazdigindan tekrar zararsizdir.
     $SetupExe = Join-Path $OutAbs "Apex3-Setup-$Version-$ArchName.exe"
     $PayloadDir = Join-Path $OutAbs ".payload-$ArchName"
     $PayloadZip = Join-Path $OutAbs ".payload-$ArchName.zip"
@@ -115,7 +119,6 @@ foreach ($Target in $Targets) {
     if (Test-Path $PayloadZip) { Remove-Item -Force $PayloadZip }
 
     Copy-Item -Recurse -Force -Path $Stage -Destination $PayloadDir
-    Remove-Item -Recurse -Force -Path (Join-Path $PayloadDir "bin")
 
     Add-Type -AssemblyName System.IO.Compression, System.IO.Compression.FileSystem
     $zipStream = [System.IO.File]::Create($PayloadZip)
@@ -162,7 +165,8 @@ foreach ($Target in $Targets) {
     }
     foreach ($required in @("bin\apex3.exe", "install.ps1", "uninstall.ps1",
                             "Install.cmd", "README.md", "VERSION", "ARCH",
-                            "docs\database.md", "examples\db-config.apex3",
+                            "Apex3_logo.ico", "docs\database.md",
+                            "examples\db-config.apex3",
                             "include\apex3\apex3.h")) {
         if (-not (Test-Path (Join-Path $VerifyDir $required))) {
             Write-Host "build-installer: kurulum dosyasinda eksik girdi '$required' ($ArchName)" -ForegroundColor Red

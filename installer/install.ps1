@@ -43,8 +43,20 @@ if (Test-Path $VersionFile) {
 foreach ($required in @("bin\apex3.exe", "uninstall.ps1")) {
     if (-not (Test-Path (Join-Path $SourceRoot $required))) {
         Write-Host "apex3-setup: eksik dosya '$required'; ariv bozuk gorunuyor." -ForegroundColor Red
+        if ($required -eq "bin\apex3.exe") {
+            # Elle acilmis tek dosyalik kurulumda bin\apex3.exe yoksa, ayni
+            # klasordeki kurulum dosyasi gosterilir: o dosya paketin tamamini
+            # tasir ve kendini kendisi kurar.
+            $sibling = Get-ChildItem -Path (Split-Path -Parent $SourceRoot) `
+                -Filter "Apex3-Setup-*.exe" -File -ErrorAction SilentlyContinue
+            if ($sibling) {
+                Write-Host "apex3-setup: '$($sibling[0].Name)' dosyasini calistirin; kendini kendisi kurar." -ForegroundColor Yellow
+            } else {
+                Write-Host "apex3-setup: Apex3-Setup-*.exe dosyasini calistirin ya da ZIP paketini kullanin." -ForegroundColor Yellow
+            }
+        }
         exit 1
-}
+    }
 }
 # The binary has to run straight out of the package. This catches a truncated
 # archive and a missing MinGW runtime DLL in one shot (with APEX3_STATIC_EXE=ON
@@ -76,6 +88,11 @@ foreach ($item in @("bin", "include", "docs", "examples")) {
 $readme = Join-Path $SourceRoot "README.md"
 if (Test-Path $readme) {
     Copy-Item -Force -Path $readme -Destination $InstallDir
+}
+$icon = Join-Path $SourceRoot "Apex3_logo.ico"
+if (Test-Path $icon) {
+    # Kisayollarin simgesi; paketin bir parcasi olarak gelir.
+    Copy-Item -Force -Path $icon -Destination $InstallDir
 }
 Copy-Item -Force -Path (Join-Path $SourceRoot "uninstall.ps1") -Destination $InstallDir
 foreach ($wrapper in @("Install.cmd", "Uninstall.cmd")) {
@@ -117,12 +134,29 @@ $ShortcutDir = Join-Path $StartMenuRoot "Apex3"
 New-Item -ItemType Directory -Force -Path $ShortcutDir | Out-Null
 
 $shell = New-Object -ComObject WScript.Shell
+$AppIcon = Join-Path $InstallDir "Apex3_logo.ico"
+
+# Komut satiri kisayolu. `cmd /k` ile acilir: bir konsol uygulamasi cift
+# tiklaninca cikisinda Windows pencereyi kapattigindan, kisayolun acacagi
+# pencere kabuk kapatmadigi icin acik kalir ve kullanici gomulu dokuman
+# listesini okuyabilir. Simge acikca verilir ki klasor ve kaldirma
+# kisayollari da ayni logoda birlesin.
+$binExe = Join-Path $BinDir "apex3.exe"
+$consoleShortcut = $shell.CreateShortcut((Join-Path $ShortcutDir "Apex3.lnk"))
+$consoleShortcut.TargetPath = $env:ComSpec
+$consoleShortcut.Arguments = "/k ""$binExe help"""
+$consoleShortcut.WorkingDirectory = $BinDir
+if (Test-Path $AppIcon) { $consoleShortcut.IconLocation = $AppIcon }
+$consoleShortcut.Save()
+
 $docsShortcut = $shell.CreateShortcut((Join-Path $ShortcutDir "Apex3 Docs.lnk"))
 $docsShortcut.TargetPath = Join-Path $InstallDir "docs"
+if (Test-Path $AppIcon) { $docsShortcut.IconLocation = $AppIcon }
 $docsShortcut.Save()
 $uninstallShortcut = $shell.CreateShortcut((Join-Path $ShortcutDir "Uninstall Apex3.lnk"))
 $uninstallShortcut.TargetPath = "powershell.exe"
 $uninstallShortcut.Arguments = "-NoProfile -ExecutionPolicy Bypass -File ""$(Join-Path $InstallDir 'uninstall.ps1')"""
+if (Test-Path $AppIcon) { $uninstallShortcut.IconLocation = $AppIcon }
 $uninstallShortcut.Save()
 
 $UninstallKey = if ($Scope -eq "Machine") {

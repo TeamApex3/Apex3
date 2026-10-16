@@ -1,0 +1,13 @@
+# Embedded assets must stay byte-identical on every platform (Faz 18):
+# Windows `.rc` embeds the raw file bytes while the POSIX generator reads the
+# file as text (CMake `file(READ)` normalizes CRLF to LF). A CRLF working copy
+# would therefore produce different embedded sizes on the two platforms --
+# cmake/embed_assets.cmake fails the build if a CR ever appears, and these
+# attributes keep the checkout LF on Windows, macOS and Linux alike.
+# Note the `/**/` form: `**` only crosses directories when it is surrounded
+# by slashes (examples/parts/greeter.apx3 must be covered too).
+README.md              text eol=lf
+docs/**/*.md           text eol=lf
+examples/**/*.apex3    text eol=lf
+examples/**/*.apx3     text eol=lf
+include/apex3/**/*.h   text eol=lf

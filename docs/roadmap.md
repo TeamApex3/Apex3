@@ -371,7 +371,144 @@ identity on/off uçtan uca, `detail` geçişi), `test_config.cpp` (yeni bölüml
   carpismasin diye `-InnoSetup` eki aldi.
 - Yeni testler: `test_embedded.cpp`, `test_selfextract.cpp` (payload
   roundtrip, bozuk/eksik kuyruk reddi, arsiv hatalisi).
-- **210 test, 0 hata** (win32 + win64).
+- **Simge**: `Apex3_logo.ico` `.rc` icine `APEX3_ICON ICON` olarak yazilir,
+  boylece exe (ve uzerine payload eklenmis kurulum dosyasi) Explorer, konsol
+  penceresi ve kisayol gorunumunde ayni logoyu tasir. Logo pakete de girer;
+  install.ps1 onu `Apex3`, `Apex3 Docs` ve `Uninstall Apex3` kisayollarinin
+  simgesi yapar. Inno Setup tarafi icin `SetupIconFile` +
+  `UninstallDisplayIcon` + `[Icons]` guncellendi.
+- **Payload tam pakettir**: ZIP `bin\apex3.exe` de dahil her seyi tasir;
+  dosya 7-Zip/Rar ile elle acilip `Install.cmd` calistirildiginda da kurulum
+  calisir (once bin disarida birakilmisti; elle acilimda "eksik dosya
+  'bin\apex3.exe'" hatasina yol aciyordu). Kendiliginden acildiginda
+  `SelfExtract` ayni exe'yi zaten yazdigindan tekrar zararsizdir; ayrica
+  `install.ps1` bin eksigi durumunda yan klasordeki `Apex3-Setup-*.exe`
+  dosyasini gosterecek sekilde yardimci mesaj verir.
+- **`apex3` argumansiz + taze konsolda** kullanim bilgisini basar ve pencerenin
+  kapanmasini bekler; boylece Start Menu'deki `Apex3` kisayolu cift
+  tiklandiginda cikti okunabilir.
+- `apex3 audit` icinde kalmis olmus `levelRank` yardimcisi kaldirildi (her
+  derlemede `-Wunused-function` uyarisi uretiyordu).
+- **210 test, 0 hata** (win32 + win64); derleme uyarissiz.
+
+## Faz 18 — Ortak Sistem/Platform/Net Katmanı + Linux (POSIX)  ✅
+
+Aynı çekirdek kod Windows ve POSIX (Linux/macOS) için derleniyor; dallanma
+yalnızca üç yerde toplandı: `common/Platform`, `net/NetSocket` ve dosya/süreç
+sarıcıları. `src/` genelinde `windows.h` yalnızca `#ifdef _WIN32` arkasında.
+
+- **`common/Platform`**: `processId`, `sleepMs`, `monotonicMilliseconds`,
+  `localTime` (`localtime_s` ↔ `localtime_r`) ve `name()`
+  ("win64"/"win32"/"linux"/"macos"/"msys"/"posix"). Sunucu istek süresi ve
+  `Apex3 Info()` sayfası bu arayüz üzerinden çalışıyor; `platformName()`
+  `ErrorPage`'ten buraya taşındı — MSYS artık `msys` raporluyor (eskisi
+  `unknown` idi).
+- **`net/NetSocket`**: WinSock ↔ BSD soketleri tek arayüzde: `initialize`,
+  `listenTcp`, `accept`, `connectTcp`, `waitReadable`, `sendAll`, `receive`,
+  `setReceiveTimeout`, `peerAddress`, `lastError`, `closeHandle`.
+  `HttpServer` yalnız bu arayüz üzerinden çalışıyor; `main.cpp`'deki
+  `windows.h` bağımlılığı tamamen kalktı.
+- **`common/Http` iki dal**: Windows tarafı WinINet (IE proxy ayarları,
+  chunked, redirect); POSIX tarafı ortak soketli istemci (HTTP/1.1,
+  `Connection: close`, `Content-Length`, chunked çözümü, 5'e kadar
+  redirect, göreli `Location`). TLS ortak OpenSSL olarak Faz 19'da iki
+  platformu birleştirecek. `Http.h` arayüzü hiç değişmedi.
+- **`common/Fs`**: `stat` / `opendir` / `realpath` / `getcwd` / `$HOME` ve
+  yerel ayraç kuralları (`toNativeSlashes`, `join`, `parent`, `absolute`
+  POSIX'te `/`; `absolute` "." ve "x/.." bilesenlerini temizler).
+  `test_fs.cpp` ayraç beklentisi platform duyarlı hâle getirildi.
+- **`packages/SelfExtract`**: `readlink("/proc/self/exe")` (macOS için
+  `_NSGetExecutablePath`), `fork` + `execv("/bin/sh", "-c")`, 
+  `looksInteractive` → `isatty(STDIN_FILENO)`.
+- **Gömme iki mod**: Windows `.rc` (RCDATA, ham bayt) ↔ POSIX `OUT_CPP`:
+  dosyalar C++ dizi literaline çevrilir (`apex3_asset_data.h` +
+  `apex3_assets.cpp`) ve **tek seferlik** `apex3core`'a girer (hedef başına
+  .rc gerekmez). Gömme betiği artık derleyicinin `_WIN32` tanımlayıp
+  tanımlamadığını `check_cxx_source_compiles` ile soruyor; POSIX'te
+  `_GNU_SOURCE` açılıyor (`-std=c++14` POSIX arayüzleri gizliyor) ve
+  `unixODBC` bulunamazsa `APEX3_NO_ODBC` veriliyor.
+- **Varlık bayt paritesi**: `file(READ)` satır sonlarını normalize ederken
+  `.rc` ham baytı gömüyor — CRLF'li bir varlıkta iki platform farklı
+  `apex3 examples` boyutu gösterirdi (iki örnek dosyada tek CR bulundu, LF'e
+  normalize edildi). Betik artık CR/NUL içeren varlıkta **derlemeyi
+  durdurup** ne yapması gerektiğini söylüyor; `.gitattributes` ile varlıklar
+  checkout'ta LF kalıyor.
+- **POSIX paketi**: `installer/build-linux.sh` → `dist/apex3-<surum>-linux-x64.tar.gz`
+  (`bin/`, `include/`, `docs/`, `examples/`, `install.sh`, `uninstall.sh`,
+  `README.md`, `VERSION`, `ARCH`); arşiv asılıp girdi listesi **ve** ikili
+  `version` ile doğrulanıyor. `.sh` dosyaları LF zorunlu (CRLF'de kabuk
+  belirsiz hata verir), `machine` kapsamı root ister, `PATH` `~/.profile`
+  veya `/etc/profile.d/apex3.sh` üzerinden yazılır. `apex3 selfinstall`
+  POSIX'te paket kökündeki `install.sh`'ı çalıştırır (`-InstallDir`,
+  `-Scope`, `-NoPath`, `-Quiet`; `--install-dir` biçimi de kabul edilir).
+- **Doğrulama**: win32 + win64 + **POSIX (MSYS2)** — üçünde de **210 test,
+  0 hata**; duman testi (18 kontrol: 304/403/429/gzip/ETag/access log) hem
+  Windows hem POSIX sunucusuna karşı **18/18**; `help`/`examples`/hata
+  mesajları bayt bayt parite (tek fark baskı satır sonu: Windows CRLF, POSIX
+  LF). Linux doğrulaması WSL/docker olmadığından MSYS2 POSIX ortamı üzerinden
+  yapıldı (gcc 15.3, `_WIN32` tanımsız).
+
+## Faz 19 — Ortak TLS (OpenSSL)  (plan)
+
+- `net::TlsSocket` (WinSock/BSD üzerinde OpenSSL): `Http::request` https
+  desteği, `serve --tls` (sunucu tarafı sertifika/anahtar), paket indirme
+  `https://` için WinINet tamamen bırakılıyor.
+- `APEX3_WITH_TLS` varsayılan ON, statik OpenSSL ile tek exe; kapalıysa
+  açık ve anlaşılır hata ("TLS disabled by build").
+
+## Faz 20 — Dil Özellikleri  (plan)
+
+- Şablon sözdizimi ve standart kütüphaneye yeni yetenekler; her özellik
+  şartnameye (`docs/language.md`) kayıt, test ve örnek ile gelir.
+- Dil hataları "birebir hata mesajı" kuralına bağlı: Windows ve POSIX aynı
+  metni üretir.
+
+## Faz 21 — Güvenlik  (plan)
+
+- Form/AJAX katmanının CSRF, imzalı token ve doğrulama eki; oturum sabitleme
+  ve gizli bilgi sızıntısı denetimleri derinleşir.
+- `apex3 audit` kapsamında makinece okunabilir denetim raporu.
+
+## Faz 22 — Form / AJAX  (plan)
+
+- `<form>` işleyicisi, sunucu tarafı doğrulama, dosya yükleme sınır ve tür
+  denetimi; AJAX için JSON uçları ve tek yönlü veri akışı.
+- Gömülü dokümanlara `forms` konusu eklenir (`apex3 help forms`).
+
+## Faz 23 — Routing  (plan)
+
+- `route` tabanlı yönlendirme: metot eşleşmesi, parametreler
+  (`/yazi/<id>`), öncelik ve 404/405 yanıt kuralları — üç platformda aynı
+  davranış.
+
+## Faz 24 — Keep-alive + İş Parçacığı  (plan)
+
+- HTTP/1.1 keep-alive, istek başına zamanaşırlı bağlantı ve sabit boyutlu
+  iş parçacığı havuzu; `net::` katmanı `waitReadable` ile zaten hazır.
+- Oran sınırlayıcı ve erişim günlüğü çoklu bağlantı altında korunmalı.
+
+## Faz 25 — Veritabanı  (plan)
+
+- `db`/`sqlite` üzerine hazırlanmış sorgu, eşleme ve hata raporu
+  geliştirmeleri; sürücü yükleme (ODBC/MySQL) kurulum belgeleriyle
+  birlikte. MariaDB native sürücü bu araç zincirinde paket olarak
+  bulunamadığı için `APEX3_WITH_MARIADB` kapalı kalıyor.
+
+## Faz 26 — DX (Geliştirici Deneyimi)  (plan)
+
+- Hata mesajı konumu ve önerileri, `lint` uyarı sınıfları, hızlı önizleme
+  modu ve düzenlenebilir çıktı biçimleri.
+
+## Faz 27 — Vitrin  (plan)
+
+- Paket deposuna örnek bir vitrin uygulaması (routing + form + db birlikte
+  kullanılır), kurulumdan sonra `apex3 serve` ile çalışır durumda.
+
+## Faz 28 — ASan / Fuzz / Bench  (plan)
+
+- Adresleyici Sanitizer ile tam test koşusu, lexer/parser/ayraç için
+  fuzz hedefleri, istek/sn ve bellek ölçümü; üç platformda karşılaştırmalı
+  tablo.
 
 ## Kısıtlar / Notlar
 - MinGW GCC 16.2.0 (32-bit): C++14 hedefi, `std::filesystem` yok.
@@ -383,3 +520,17 @@ identity on/off uçtan uca, `detail` geçişi), `test_config.cpp` (yeni bölüml
 - Win32 API'leri ANSI (A) sürümleri kullanılır; kullanıcı adı/klasöründe non-ASCII
   karakter olan yollarda sorun çıkabilir (ileride Unicode'a geçiş hedeflenir).
 - Registry kaynağı `http(s)://` olmalıdır; WinINet `file://` desteklemez.
+- **Linux/POSIX (Faz 18)**: doğrulama ortamı MSYS2 POSIX katmanıdır (gcc
+  15.3, `_WIN32` tanımsız) — WSL/docker kurulu değil. Gerçek Linux'ta
+  derleme aynı CMake akışından geçer; `unixODBC` kurulu değilse `db` ODBC
+  sürücüsü `APEX3_NO_ODBC` ile kapanır (sqlite/mysql etkilenmez).
+  MariaDB native sürücü MSYS2 deposunda bulunamadığından `APEX3_WITH_MARIADB`
+  kapalıdır.
+- Gömülü varlıklar LF ile sınırlıdır: Windows `.rc` ham baytı gömerken POSIX
+  üretici `file(READ)` ile okur ve satır sonlarını normalize eder; CRLF'li
+  bir varlık iki platformda farklı boyut gösterirdi. `.gitattributes`
+  checkout'u LF tutar, `cmake/embed_assets.cmake` CR/NUL görürse derlemeyi
+  açıkça durdurur.
+- Konsol çıktısının satır sonları platform kuralıdır (Windows metin kipi
+  `\r\n`, POSIX `\n`); `help`/`examples`/hata mesajları **içerik** olarak
+  bayt bayt aynıdır.

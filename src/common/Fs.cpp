@@ -3,6 +3,7 @@
 #include <fstream>
 #include <sstream>
 
+#ifdef _WIN32
 #ifndef WIN32_LEAN_AND_MEAN
 #define WIN32_LEAN_AND_MEAN
 #endif
@@ -10,19 +11,72 @@
 #define NOMINMAX
 #endif
 #include <windows.h>
+#else
+#include <cerrno>
+#include <cstdlib>
+#include <dirent.h>
+#include <sys/stat.h>
+#include <sys/types.h>
+#include <unistd.h>
+#endif
 
 namespace apex3 {
 namespace fs {
 
 namespace {
 
-std::string widenToNative(const std::string& path) {
+// Yerel ayraç: Windows'ta '\', POSIX'te '/'. Yol kurma kodu tek yerde
+// bunu kullanır ki iki platform da kendi sözdizimine sadık kalsın.
+#ifdef _WIN32
+const char kSeparator = '\\';
+#else
+const char kSeparator = '/';
+#endif
+
+// Yolu yerel ayraçlara çevirir (Windows: '/' -> '\', POSIX: '\' -> '/').
+std::string nativePath(const std::string& path) {
     return toNativeSlashes(path);
 }
 
 bool isSep(char c) {
     return c == '/' || c == '\\';
 }
+
+#ifndef _WIN32
+// "/" ile bitmeyen yollardaki "." ve "x/.." bilesenlerini temizler; yolun
+// basina goreli kalan bilesenler ("..") oldugu gibi birakilir. `absolute()`
+// icin kullanilir; Windows tarafinda aynı isi GetFullPathNameA yapar.
+std::string normalizeSlashPath(const std::string& path) {
+    bool leading = !path.empty() && path[0] == '/';
+    std::vector<std::string> parts;
+    std::string current;
+    for (std::size_t i = 0; i <= path.size(); ++i) {
+        char c = i < path.size() ? path[i] : '/';
+        if (c != '/') {
+            current += c;
+            continue;
+        }
+        if (current.empty() || current == ".") {
+            current.clear();
+            continue;
+        }
+        if (current == ".." && !parts.empty() && parts.back() != "..") {
+            parts.pop_back();
+            current.clear();
+            continue;
+        }
+        parts.push_back(current);
+        current.clear();
+    }
+    if (parts.empty()) return leading ? "/" : ".";
+    std::string out = leading ? "/" : "";
+    for (std::size_t i = 0; i < parts.size(); ++i) {
+        if (i != 0) out += "/";
+        out += parts[i];
+    }
+    return out;
+}
+#endif
 
 } // namespace
 
@@ -37,28 +91,34 @@ std::string toForwardSlashes(const std::string& path) {
 std::string toNativeSlashes(const std::string& path) {
     std::string out = path;
     for (std::size_t i = 0; i < out.size(); ++i) {
+#ifdef _WIN32
         if (out[i] == '/') out[i] = '\\';
+#else
+        if (out[i] == '\\') out[i] = '/';
+#endif
     }
     return out;
 }
 
+#ifdef _WIN32
+
 bool exists(const std::string& path) {
-    DWORD attrs = GetFileAttributesA(widenToNative(path).c_str());
+    DWORD attrs = GetFileAttributesA(nativePath(path).c_str());
     return attrs != INVALID_FILE_ATTRIBUTES;
 }
 
 bool isDirectory(const std::string& path) {
-    DWORD attrs = GetFileAttributesA(widenToNative(path).c_str());
+    DWORD attrs = GetFileAttributesA(nativePath(path).c_str());
     return attrs != INVALID_FILE_ATTRIBUTES && (attrs & FILE_ATTRIBUTE_DIRECTORY) != 0;
 }
 
 bool isFile(const std::string& path) {
-    DWORD attrs = GetFileAttributesA(widenToNative(path).c_str());
+    DWORD attrs = GetFileAttributesA(nativePath(path).c_str());
     return attrs != INVALID_FILE_ATTRIBUTES && (attrs & FILE_ATTRIBUTE_DIRECTORY) == 0;
 }
 
 bool createDirectories(const std::string& path) {
-    std::string native = widenToNative(path);
+    std::string native = nativePath(path);
     if (native.empty()) return false;
     if (isDirectory(native)) return true;
 
@@ -80,14 +140,14 @@ bool createDirectories(const std::string& path) {
 }
 
 bool removeFile(const std::string& path) {
-    if (!DeleteFileA(widenToNative(path).c_str())) {
+    if (!DeleteFileA(nativePath(path).c_str())) {
         return GetLastError() == ERROR_FILE_NOT_FOUND;
     }
     return true;
 }
 
 bool removeDirectoryRecursive(const std::string& path) {
-    std::string native = widenToNative(path);
+    std::string native = nativePath(path);
     if (!isDirectory(native)) return true;
     std::vector<DirEntry> entries = listDirectory(native);
     for (std::size_t i = 0; i < entries.size(); ++i) {
@@ -103,9 +163,134 @@ bool removeDirectoryRecursive(const std::string& path) {
 }
 
 bool copyFile(const std::string& from, const std::string& to, bool overwrite) {
-    return CopyFileA(widenToNative(from).c_str(), widenToNative(to).c_str(),
+    return CopyFileA(nativePath(from).c_str(), nativePath(to).c_str(),
                      overwrite ? FALSE : TRUE) != 0;
 }
+
+std::vector<DirEntry> listDirectory(const std::string& path) {
+    std::vector<DirEntry> entries;
+    std::string native = nativePath(path);
+    std::string pattern = native;
+    if (!pattern.empty() && pattern[pattern.size() - 1] != '\\') pattern += '\\';
+    pattern += '*';
+
+    WIN32_FIND_DATAA data;
+    HANDLE handle = FindFirstFileA(pattern.c_str(), &data);
+    if (handle == INVALID_HANDLE_VALUE) return entries;
+
+    do {
+        std::string name = data.cFileName;
+        if (name == "." || name == "..") continue;
+        DirEntry entry;
+        entry.name = name;
+        entry.isDirectory = (data.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) != 0;
+        entries.push_back(entry);
+    } while (FindNextFileA(handle, &data));
+    FindClose(handle);
+    return entries;
+}
+
+#else // !_WIN32
+
+bool exists(const std::string& path) {
+    struct stat info;
+    return ::stat(path.c_str(), &info) == 0;
+}
+
+bool isDirectory(const std::string& path) {
+    struct stat info;
+    return ::stat(path.c_str(), &info) == 0 && S_ISDIR(info.st_mode);
+}
+
+bool isFile(const std::string& path) {
+    struct stat info;
+    return ::stat(path.c_str(), &info) == 0 && !S_ISDIR(info.st_mode);
+}
+
+bool createDirectories(const std::string& path) {
+    if (path.empty()) return false;
+    if (isDirectory(path)) return true;
+
+    // Her bileseni sirayla olustur (Windows dalinin dongusu ile ayni).
+    std::string built;
+    for (std::size_t i = 0; i < path.size(); ++i) {
+        built += path[i];
+        bool atEnd = (i + 1 == path.size());
+        bool boundary = atEnd || path[i + 1] == '/';
+        if (!boundary) continue;
+        std::string component = built;
+        while (component.size() > 1 && component[component.size() - 1] == '/') {
+            component.erase(component.size() - 1);
+        }
+        if (component.empty() || component == "/") continue;
+        if (::mkdir(component.c_str(), 0755) != 0 && errno != EEXIST) {
+            return false;
+        }
+    }
+    return isDirectory(path);
+}
+
+bool removeFile(const std::string& path) {
+    if (::unlink(path.c_str()) == 0) return true;
+    // Windows: dosya zaten yokken DeleteFile da basarisiz olur ama "not found"
+    // doner ve islem basarili sayilir; POSIX ayni anlama karsilik gelir.
+    return errno == ENOENT;
+}
+
+bool removeDirectoryRecursive(const std::string& path) {
+    std::string native = nativePath(path);
+    if (!isDirectory(native)) return true;
+    std::vector<DirEntry> entries = listDirectory(native);
+    for (std::size_t i = 0; i < entries.size(); ++i) {
+        std::string child = join(native, entries[i].name);
+        if (entries[i].isDirectory) {
+            if (!removeDirectoryRecursive(child)) return false;
+        } else {
+            if (!removeFile(child)) return false;
+        }
+    }
+    if (::rmdir(native.c_str()) != 0) return false;
+    return true;
+}
+
+bool copyFile(const std::string& from, const std::string& to, bool overwrite) {
+    if (!overwrite && exists(to)) return false;
+    std::string data;
+    if (!readFileBytes(from, data)) return false;
+    return writeFileBytes(to, data);
+}
+
+std::vector<DirEntry> listDirectory(const std::string& path) {
+    std::vector<DirEntry> entries;
+    DIR* dir = ::opendir(path.c_str());
+    if (dir == NULL) return entries;
+
+    struct dirent* item = NULL;
+    while ((item = ::readdir(dir)) != NULL) {
+        std::string name = item->d_name;
+        if (name == "." || name == "..") continue;
+        DirEntry entry;
+        entry.name = name;
+        bool isDir = false;
+#ifdef DT_UNKNOWN
+        if (item->d_type != DT_UNKNOWN) {
+            isDir = (item->d_type == DT_DIR);
+        } else
+#endif
+        {
+            struct stat info;
+            if (::stat(join(path, name).c_str(), &info) == 0) {
+                isDir = S_ISDIR(info.st_mode);
+            }
+        }
+        entry.isDirectory = isDir;
+        entries.push_back(entry);
+    }
+    ::closedir(dir);
+    return entries;
+}
+
+#endif // _WIN32
 
 bool readFileBytes(const std::string& path, std::string& out) {
     std::ifstream in(path.c_str(), std::ios::binary);
@@ -127,45 +312,26 @@ bool writeFileBytes(const std::string& path, const std::string& data) {
     return static_cast<bool>(out);
 }
 
-std::vector<DirEntry> listDirectory(const std::string& path) {
-    std::vector<DirEntry> entries;
-    std::string native = widenToNative(path);
-    std::string pattern = native;
-    if (!pattern.empty() && pattern[pattern.size() - 1] != '\\') pattern += '\\';
-    pattern += '*';
-
-    WIN32_FIND_DATAA data;
-    HANDLE handle = FindFirstFileA(pattern.c_str(), &data);
-    if (handle == INVALID_HANDLE_VALUE) return entries;
-
-    do {
-        std::string name = data.cFileName;
-        if (name == "." || name == "..") continue;
-        DirEntry entry;
-        entry.name = name;
-        entry.isDirectory = (data.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) != 0;
-        entries.push_back(entry);
-    } while (FindNextFileA(handle, &data));
-    FindClose(handle);
-    return entries;
-}
-
 std::string join(const std::string& a, const std::string& b) {
     if (a.empty()) return b;
     if (b.empty()) return a;
     std::string out = a;
-    if (!isSep(out[out.size() - 1])) out += '\\';
+    if (!isSep(out[out.size() - 1])) out += kSeparator;
     return out + b;
 }
 
 std::string parent(const std::string& path) {
     std::string native = toNativeSlashes(path);
-    while (native.size() > 1 && native[native.size() - 1] == '\\') {
+    while (native.size() > 1 && isSep(native[native.size() - 1])) {
         native.erase(native.size() - 1);
     }
     std::size_t pos = native.find_last_of("\\/");
     if (pos == std::string::npos) return std::string();
+#ifdef _WIN32
     if (pos == 2 && native[1] == ':') return native.substr(0, 3); // "C:\"
+#else
+    if (pos == 0) return native.substr(0, 1); // "/a" -> "/"
+#endif
     return native.substr(0, pos);
 }
 
@@ -182,6 +348,8 @@ std::string extension(const std::string& path) {
     if (pos == std::string::npos) return std::string();
     return name.substr(pos);
 }
+
+#ifdef _WIN32
 
 std::string absolute(const std::string& path) {
     char buffer[MAX_PATH * 4];
@@ -205,6 +373,29 @@ std::string homeDir() {
     if (len == 0 || len >= sizeof(buffer)) return currentDir();
     return std::string(buffer, len);
 }
+
+#else // !_WIN32
+
+std::string absolute(const std::string& path) {
+    std::string native = toNativeSlashes(path);
+    if (native.empty()) return currentDir();
+    if (native[0] == '/') return normalizeSlashPath(native);
+    return normalizeSlashPath(currentDir() + "/" + native);
+}
+
+std::string currentDir() {
+    char buffer[4096];
+    if (::getcwd(buffer, sizeof(buffer)) == NULL) return std::string(".");
+    return std::string(buffer);
+}
+
+std::string homeDir() {
+    const char* home = ::getenv("HOME");
+    if (home == NULL || home[0] == '\0') return currentDir();
+    return std::string(home);
+}
+
+#endif // _WIN32
 
 bool isSafeRelativePath(const std::string& path) {
     if (path.empty()) return false;
@@ -246,12 +437,20 @@ bool packageNameToPath(const std::string& name, std::string& out) {
 
 std::string getEnv(const std::string& name, const std::string& fallback) {
     if (name.empty()) return fallback;
+#ifdef _WIN32
     char buffer[32768];
     DWORD len = GetEnvironmentVariableA(name.c_str(), buffer,
                                         static_cast<DWORD>(sizeof(buffer)));
     if (len == 0 || len >= sizeof(buffer)) return fallback;
     return std::string(buffer, len);
+#else
+    const char* value = ::getenv(name.c_str());
+    if (value == NULL || value[0] == '\0') return fallback;
+    return std::string(value);
+#endif
 }
+
+#ifdef _WIN32
 
 std::string canonical(const std::string& path) {
     // Resolves symlinks / junctions / subst drives so that a served path can
@@ -272,12 +471,24 @@ std::string canonical(const std::string& path) {
     if (len == 0 || len >= sizeof(buffer)) return absolute(path);
 
     std::string resolved(buffer, len);
-    // "\\\\?\\C:\\..." -> "C:\\..."
+    // "\\?\C:\..." -> "C:\..."
     if (resolved.size() > 4 && resolved.compare(0, 4, "\\\\?\\") == 0) {
         resolved = resolved.substr(4);
     }
     return resolved;
 }
+
+#else // !_WIN32
+
+std::string canonical(const std::string& path) {
+    // Symlink'leri de cozerek mutlak yola indirir; dosya yoksa `absolute()`
+    // ile devam eder (sunucunun disari tasma denetimi buna dayanir).
+    char resolved[4096];
+    if (::realpath(path.c_str(), resolved) == NULL) return absolute(path);
+    return std::string(resolved);
+}
+
+#endif // _WIN32
 
 std::string expandEnv(const std::string& text) {
     std::string out;

@@ -32,11 +32,27 @@ endif()
 
 add_definitions(-DAPEX3_VERSION="${APEX3_VERSION}")
 
+# Hedef platform, derleyicinin _WIN32 tanimlayip tanimlamadigina gore
+# belirlenir. CMake'in WIN32 degiskeni MSYS/Cygwin gibi POSIX katmanli
+# ortamlarda yaniltici olabilir; kaynak koddaki dallanma ise dogrudan
+# _WIN32'ye bakar, bu yuzden ayni soruyu derleyiciye sorariz (Faz 18).
+include(CheckCXXSourceCompiles)
+check_cxx_source_compiles(
+    "#ifdef _WIN32\n#error windows-target\n#endif\nint main() { return 0; }"
+    APEX3_COMPILER_IS_POSIX)
+if(APEX3_COMPILER_IS_POSIX)
+    set(APEX3_TARGET_WINDOWS OFF)
+else()
+    set(APEX3_TARGET_WINDOWS ON)
+endif()
+message(STATUS "Apex3: target platform = ${APEX3_TARGET_WINDOWS}")
+
 set(APEX3_CORE_SOURCES
     src/common/Source.cpp
     src/common/Diagnostics.cpp
     src/common/Xml.cpp
     src/common/Fs.cpp
+    src/common/Platform.cpp
     src/common/Sha256.cpp
     src/common/Hmac.cpp
     src/common/Http.cpp
@@ -44,6 +60,7 @@ set(APEX3_CORE_SOURCES
     src/common/Embedded.cpp
     src/common/SqliteConn.cpp
     src/common/OdbcConn.cpp
+    src/net/NetSocket.cpp
     src/config/Config.cpp
     src/template/TemplateScanner.cpp
     src/lexer/Lexer.cpp
@@ -81,10 +98,25 @@ target_include_directories(apex3core PUBLIC
     "${CMAKE_CURRENT_SOURCE_DIR}/third_party/miniz"
 )
 
-if(WIN32)
+if(APEX3_TARGET_WINDOWS)
     # odbc32 is the Windows ODBC driver manager (ships with the OS) and gives
     # Apex3 access to any SQL server that has an ODBC driver installed.
     target_link_libraries(apex3core PUBLIC wininet ws2_32 odbc32)
+else()
+    # POSIX: dosya sistemi, soket ve surec arayuzleri standart kutuphanededir.
+    # `realpath`, `nanosleep`, `readlink` gibi POSIX fonksiyonlari
+    # -std=c++14 katI modda gizlendiginden _GNU_SOURCE ile acilir.
+    target_compile_definitions(apex3core PUBLIC _GNU_SOURCE)
+    # ODBC: unixODBC kuruluysa kullanilir, degilse surucu kapatilir ve
+    # `db.open("odbc:...")` acik bir hata verir (sqlite/mysql ayni yerde durur).
+    find_library(APEX3_ODBC_LIBRARY NAMES odbc odbc64)
+    if(APEX3_ODBC_LIBRARY)
+        target_link_libraries(apex3core PUBLIC "${APEX3_ODBC_LIBRARY}")
+        message(STATUS "Apex3: unixODBC found (${APEX3_ODBC_LIBRARY})")
+    else()
+        target_compile_definitions(apex3core PUBLIC APEX3_NO_ODBC)
+        message(STATUS "Apex3: unixODBC not found - odbc driver disabled (sqlite/mysql still available)")
+    endif()
 endif()
 
 # Optional native MariaDB/MySQL driver (libmariadb). When the library cannot
@@ -125,48 +157,54 @@ target_link_libraries(apex3 PRIVATE apex3core)
 # reads the docs and `apex3 examples` the sample pages without anything on
 # disk. The resource script is regenerated on every build, so editing a doc is
 # enough to see it inside the executable.
-if(WIN32)
-    set(APEX3_SOURCE_ROOT "${CMAKE_CURRENT_SOURCE_DIR}")
-    set(APEX3_ASSETS
-        README.md
-        docs/language.md
-        docs/database.md
-        docs/packages.md
-        docs/roadmap.md
-        include/apex3/apex3.h
-        examples/hello.apex3
-        examples/info-page.apex3
-        examples/server-info.apex3
-        examples/sqlite.apex3
-        examples/db-sqlite.apex3
-        examples/db-config.apex3
-        examples/modules.apex3
-        examples/broken.apex3
-        examples/parts/greeter.apx3)
+# Documents and examples compiled into the binary: `apex3 help` reads its own
+# manual on every platform. Only the *form* differs: Windows embeds them as
+# RCDATA resources in each executable, POSIX compiles them into apex3core as
+# plain C arrays (Faz 18). The name list is generated once for both.
+set(APEX3_SOURCE_ROOT "${CMAKE_CURRENT_SOURCE_DIR}")
+set(APEX3_ASSETS
+    README.md
+    docs/language.md
+    docs/database.md
+    docs/packages.md
+    docs/roadmap.md
+    include/apex3/apex3.h
+    examples/hello.apex3
+    examples/info-page.apex3
+    examples/server-info.apex3
+    examples/sqlite.apex3
+    examples/db-sqlite.apex3
+    examples/db-config.apex3
+    examples/modules.apex3
+    examples/broken.apex3
+    examples/parts/greeter.apx3)
 
-    # Kaynak adlari derleme aninda bir C++ basligina cevrilir; `apex3 help`
-    # konu listesi ile gomulen dosyalar boylece ayni listeden gelir. (.rc ise
-    # belge icerigi degisince yeniden uretilsin diye build adiminda uretilir.)
-    set(APEX3_ASSET_NAMES
-        "${CMAKE_CURRENT_BINARY_DIR}/generated/apex3_asset_names.h")
-    execute_process(
-        COMMAND ${CMAKE_COMMAND}
-                "-DASSET_ROOT=${CMAKE_CURRENT_SOURCE_DIR}"
-                "-DASSETS=${APEX3_ASSETS}"
-                "-DOUT_INC=${APEX3_ASSET_NAMES}"
-                -P "${CMAKE_CURRENT_SOURCE_DIR}/cmake/embed_assets.cmake"
-        RESULT_VARIABLE _assetResult)
-    if(NOT _assetResult EQUAL 0)
-        message(FATAL_ERROR "Apex3: kaynak adi basligi uretilemedi")
-    endif()
-    target_include_directories(apex3core PUBLIC
-        "${CMAKE_CURRENT_BINARY_DIR}/generated")
+# Kaynak adlari derleme aninda bir C++ basligina cevrilir; `apex3 help`
+# konu listesi ile gomulen dosyalar boylece ayni listeden gelir. (.rc veya
+# veri dosyasi ise belge icerigi degisince yeniden uretilsin diye build
+# adiminda uretilir.)
+set(APEX3_ASSET_NAMES
+    "${CMAKE_CURRENT_BINARY_DIR}/generated/apex3_asset_names.h")
+execute_process(
+    COMMAND ${CMAKE_COMMAND}
+            "-DASSET_ROOT=${CMAKE_CURRENT_SOURCE_DIR}"
+            "-DASSETS=${APEX3_ASSETS}"
+            "-DOUT_INC=${APEX3_ASSET_NAMES}"
+            -P "${CMAKE_CURRENT_SOURCE_DIR}/cmake/embed_assets.cmake"
+    RESULT_VARIABLE _assetResult)
+if(NOT _assetResult EQUAL 0)
+    message(FATAL_ERROR "Apex3: kaynak adi basligi uretilemedi")
 endif()
+target_include_directories(apex3core PUBLIC
+    "${CMAKE_CURRENT_BINARY_DIR}/generated")
 
 # Her hedef kendi kaynak betigini kendi cikti dizininde uretir; boylece
 # kaynak dosyalar (docs/ornekler) degisince yalnizca o hedef yeniden derlenir.
 function(apex3_embed_assets target)
-    if(WIN32)
+    # Windows disi derlemelerde bu fonksiyon islevsizdir: varliklar asagida
+    # tek seferlik uretilip apex3core'un icine gomulur (paylasilan nesne
+    # yeterlidir; Windows'ta oldugu gibi her exe icin ayri ayri degil).
+    if(APEX3_TARGET_WINDOWS)
         set(_rc "${CMAKE_CURRENT_BINARY_DIR}/assets/${target}_assets.rc")
         # DEPENDS yollari goreli degil, mutlak olmali: betik alt dizinden de
         # cagirilabiliyor.
@@ -174,22 +212,58 @@ function(apex3_embed_assets target)
         foreach(_asset IN LISTS APEX3_ASSETS)
             list(APPEND _deps "${APEX3_SOURCE_ROOT}/${_asset}")
         endforeach()
+        # Simge Explorer/konsol/kisayol gorunumunu belirler; paketlenmis
+        # kurulum dosyasi da ayni ikilidir, ayni simgeyi tasir.
+        set(_iconArgs "")
+        if(EXISTS "${APEX3_SOURCE_ROOT}/Apex3_logo.ico")
+            set(_iconArgs "-DICON=Apex3_logo.ico")
+            list(APPEND _deps "${APEX3_SOURCE_ROOT}/Apex3_logo.ico")
+        endif()
         add_custom_command(
             OUTPUT "${_rc}"
             COMMAND ${CMAKE_COMMAND}
                     "-DASSET_ROOT=${APEX3_SOURCE_ROOT}"
                     "-DASSETS=${APEX3_ASSETS}"
                     "-DOUT_RC=${_rc}"
+                    ${_iconArgs}
                     -P "${APEX3_SOURCE_ROOT}/cmake/embed_assets.cmake"
             DEPENDS ${_deps}
                     "${APEX3_SOURCE_ROOT}/cmake/embed_assets.cmake"
-            COMMENT "Embedding docs and examples into ${target}"
+            COMMENT "Embedding docs, examples and icon into ${target}"
             VERBATIM)
         target_sources(${target} PRIVATE "${_rc}")
     endif()
 endfunction()
 
 apex3_embed_assets(apex3)
+
+if(NOT APEX3_TARGET_WINDOWS)
+    # POSIX (Faz 18): ayni dosyalar C++ dizi literaline cevrilir ve tek bir
+    # kez apex3core'a eklenir. Boylece tek ikili davranisi korunur: `apex3
+    # help` yaninda klasor olmadan dokumani okur, hatta testler de ayni
+    # veriyi gorebilir.
+    set(APEX3_ASSET_DATA_CPP
+        "${CMAKE_CURRENT_BINARY_DIR}/assets/apex3_assets.cpp")
+    set(APEX3_ASSET_DATA_H
+        "${CMAKE_CURRENT_BINARY_DIR}/generated/apex3_asset_data.h")
+    set(_assetDeps "")
+    foreach(_asset IN LISTS APEX3_ASSETS)
+        list(APPEND _assetDeps "${APEX3_SOURCE_ROOT}/${_asset}")
+    endforeach()
+    add_custom_command(
+        OUTPUT "${APEX3_ASSET_DATA_CPP}" "${APEX3_ASSET_DATA_H}"
+        COMMAND ${CMAKE_COMMAND}
+                "-DASSET_ROOT=${APEX3_SOURCE_ROOT}"
+                "-DASSETS=${APEX3_ASSETS}"
+                "-DOUT_CPP=${APEX3_ASSET_DATA_CPP}"
+                "-DOUT_H=${APEX3_ASSET_DATA_H}"
+                -P "${APEX3_SOURCE_ROOT}/cmake/embed_assets.cmake"
+        DEPENDS ${_assetDeps}
+                "${APEX3_SOURCE_ROOT}/cmake/embed_assets.cmake"
+        COMMENT "Embedding docs and examples into apex3core"
+        VERBATIM)
+    target_sources(apex3core PRIVATE "${APEX3_ASSET_DATA_CPP}")
+endif()
 
 if(MINGW)
     get_filename_component(APEX3_TOOLCHAIN_BIN "${CMAKE_CXX_COMPILER}" DIRECTORY)

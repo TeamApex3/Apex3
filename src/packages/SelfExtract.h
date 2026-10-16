@@ -38,10 +38,13 @@ public:
     // uzerinden) ve cikis kodunu dondurur; baslatilamazsa -1.
     static int run(const std::string& commandLine);
 
-    // Konsol yalnizca bu surece aitse (yani dosyaya cift tiklanmis, kabuktan
-    // calistirilmamis) true doner; kurulum penceresi sonuc okunabilsin diye
-    // acik birakilir.
-    static bool launchedInFreshConsole();
+    // stdin bir konsola bagli mi? Bu, kullanici dosyaya cift tiklamis olmasinin
+    // en basit gostergesidir. `GetConsoleProcessList`'a guvenilmez: conhost.exe
+    // de surec sayisina girer ve sayim ortama gore 2 ile 3 arasinda oynar.
+    // Kullanimi daima "hic secenek verilmemis" birlesimiyle yapilir; kabuktan
+    // cagrilan kurulum yada secenek tasir ya da CI'da stdin'i konsol olmaz,
+    // boylece otomasyon beklemez.
+    static bool looksInteractive();
 
     // Bir exe ve ZIP arsivinden kurulum dosyasi uretir (paketleme adimi ve
     // testler bu yolu kullanir).

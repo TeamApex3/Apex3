@@ -2,6 +2,8 @@
 /build/
 build/
 build64/
+build-linux/
+buildmsys/
 /dist/
 *.o
 *.obj

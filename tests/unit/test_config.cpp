@@ -3,7 +3,28 @@
 #include "common/Fs.h"
 #include "config/Config.h"
 
+#include <cstdlib>
+
 using namespace apex3;
+
+namespace {
+
+// Ortam degiskeni ayarlama: Windows'ta `_putenv_s(name, "")` degiskeni siler,
+// POSIX'te karsiligi unsetendir. Testler her iki platformda da ayni davranisi
+// bekler (Faz 18).
+void setTestEnv(const char* name, const char* value) {
+#ifdef _WIN32
+    _putenv_s(name, value);
+#else
+    if (value == NULL || value[0] == '\0') {
+        ::unsetenv(name);
+    } else {
+        ::setenv(name, value, 1);
+    }
+#endif
+}
+
+} // namespace
 
 APX_TEST(config_defaults) {
     Config config = Config::defaults();
@@ -177,7 +198,7 @@ APX_TEST(config_session_secret_sources) {
     APX_CHECK_EQ(fromFile.sessionSecret(), std::string("file-secret"));
 
     // An unset environment variable falls through to the file.
-    _putenv_s("APEX3_TEST_SESSION_MISSING", "");
+    setTestEnv("APEX3_TEST_SESSION_MISSING", "");
     Config envThenFile = Config::defaults();
     APX_CHECK(envThenFile.loadString(
         "<config><session secret-env=\"APEX3_TEST_SESSION_MISSING\" secret-file=\"" +
@@ -186,7 +207,7 @@ APX_TEST(config_session_secret_sources) {
     APX_CHECK_EQ(envThenFile.sessionSecret(), std::string("file-secret"));
 
     // A set environment variable wins over the file.
-    _putenv_s("APEX3_TEST_SESSION_SET", "from-env");
+    setTestEnv("APEX3_TEST_SESSION_SET", "from-env");
     Config fromEnv = Config::defaults();
     APX_CHECK(fromEnv.loadString(
         "<config><session secret-env=\"APEX3_TEST_SESSION_SET\" secret-file=\"" +
@@ -275,7 +296,7 @@ APX_TEST(config_database_password_sources) {
     std::string error;
 
     // password-env: read from the environment (recommended).
-    _putenv_s("APEX3_TEST_DB_PW", "s3cr3t");
+    setTestEnv("APEX3_TEST_DB_PW", "s3cr3t");
     Config fromEnv = Config::defaults();
     APX_CHECK(fromEnv.loadString(
         "<config><database><connection name=\"a\" driver=\"sqlite\" "

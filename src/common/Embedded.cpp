@@ -1,10 +1,17 @@
 #include "common/Embedded.h"
 
+#ifdef _WIN32
 #define WIN32_LEAN_AND_MEAN
 #ifndef NOMINMAX
 #define NOMINMAX
 #endif
 #include <windows.h>
+#else
+// Windows disi: dosyalar derleme sirasinda C++ dizi literaline cevrilmis
+// haliyle gelir (cmake/embed_assets.cmake, OUT_CPP modu); kaynak (.rc)
+// gerekmez, "tek ikili" davranisi degismez.
+#include "apex3_asset_data.h"
+#endif
 
 #include "apex3_asset_names.h"
 
@@ -16,6 +23,8 @@ namespace embedded {
 
 namespace {
 
+#ifdef _WIN32
+
 // Kaynak adlari (kEmbeddedAssetNames) .rc ile ayni CMake listesinden uretilir;
 // EnumResourceNames yerine bu liste kullanilir, cunku olusturulan kaynak
 // agaci bazi araclarla uzerinde sayim yaniltici olabiliyor (bulma dogru,
@@ -24,16 +33,6 @@ bool resourceExists(const std::string& name) {
     HMODULE module = GetModuleHandleA(NULL);
     if (module == NULL) return false;
     return FindResourceA(module, name.c_str(), RT_RCDATA) != NULL;
-}
-
-bool startsWith(const std::string& text, const std::string& prefix) {
-    return text.size() >= prefix.size() &&
-           text.compare(0, prefix.size(), prefix) == 0;
-}
-
-bool endsWith(const std::string& text, const std::string& suffix) {
-    return text.size() >= suffix.size() &&
-           text.compare(text.size() - suffix.size(), suffix.size(), suffix) == 0;
 }
 
 bool loadResource(const std::string& name, std::string& out) {
@@ -55,6 +54,38 @@ bool loadResource(const std::string& name, std::string& out) {
     out.assign(bytes, static_cast<std::size_t>(size));
     FreeResource(loaded);
     return true;
+}
+
+#else // !_WIN32
+
+const Apex3EmbeddedAsset* findAsset(const std::string& name) {
+    for (int i = 0; i < kEmbeddedAssetDataCount; ++i) {
+        if (name == kEmbeddedAssetData[i].name) return &kEmbeddedAssetData[i];
+    }
+    return nullptr;
+}
+
+bool resourceExists(const std::string& name) {
+    return findAsset(name) != nullptr;
+}
+
+bool loadResource(const std::string& name, std::string& out) {
+    const Apex3EmbeddedAsset* asset = findAsset(name);
+    if (asset == nullptr) return false;
+    out.assign(asset->data, static_cast<std::size_t>(asset->size));
+    return true;
+}
+
+#endif // _WIN32
+
+bool startsWith(const std::string& text, const std::string& prefix) {
+    return text.size() >= prefix.size() &&
+           text.compare(0, prefix.size(), prefix) == 0;
+}
+
+bool endsWith(const std::string& text, const std::string& suffix) {
+    return text.size() >= suffix.size() &&
+           text.compare(text.size() - suffix.size(), suffix.size(), suffix) == 0;
 }
 
 } // namespace

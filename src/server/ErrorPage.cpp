@@ -4,6 +4,7 @@
 #include <sstream>
 
 #include "apex3/apex3.h"
+#include "common/Platform.h"
 
 namespace apex3 {
 namespace server {
@@ -188,20 +189,6 @@ const char* kStyle =
     "      }\n"
     "    }\n";
 
-std::string platformName() {
-#if defined(_WIN64)
-    return "win64";
-#elif defined(_WIN32)
-    return "win32";
-#elif defined(__linux__)
-    return "linux";
-#elif defined(__APPLE__)
-    return "macos";
-#else
-    return "unknown";
-#endif
-}
-
 std::string upperAscii(const std::string& text) {
     std::string out = text;
     for (std::size_t i = 0; i < out.size(); ++i) {
@@ -272,7 +259,7 @@ std::vector<InfoRow> collectInfoRows(const std::string& engine, bool hasRequest,
     std::vector<InfoRow> rows;
     rows.push_back(InfoRow{"version", APEX3_VERSION_STRING});
     rows.push_back(InfoRow{"engine", engine});
-    rows.push_back(InfoRow{"platform", platformName()});
+    rows.push_back(InfoRow{"platform", platform::name()});
     rows.push_back(InfoRow{"uptime", std::to_string(uptime)});
     rows.push_back(InfoRow{"request", hasRequest ? method + " " + path : ""});
     rows.push_back(InfoRow{"errors", std::to_string(errorCount)});

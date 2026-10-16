@@ -5,11 +5,17 @@
 using namespace apex3;
 
 APX_TEST(fs_path_helpers) {
+#ifdef _WIN32
     APX_CHECK_EQ(fs::join("a", "b"), std::string("a\\b"));
+    APX_CHECK_EQ(fs::toNativeSlashes("a/b/c"), std::string("a\\b\\c"));
+#else
+    // POSIX: yerel ayraç '/', dolayısıyla "native" beklentisi de ona göredir.
+    APX_CHECK_EQ(fs::join("a", "b"), std::string("a/b"));
+    APX_CHECK_EQ(fs::toNativeSlashes("a\\b/c"), std::string("a/b/c"));
+#endif
     APX_CHECK_EQ(fs::filename("a\\b\\c.apex3"), std::string("c.apex3"));
     APX_CHECK_EQ(fs::extension("c.apex3"), std::string(".apex3"));
     APX_CHECK_EQ(fs::toForwardSlashes("a\\b\\c"), std::string("a/b/c"));
-    APX_CHECK_EQ(fs::toNativeSlashes("a/b/c"), std::string("a\\b\\c"));
 }
 
 APX_TEST(fs_safe_relative_path) {
