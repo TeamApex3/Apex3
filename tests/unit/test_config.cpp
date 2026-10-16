@@ -1,5 +1,6 @@
 #include "test_framework.h"
 
+#include "common/Fs.h"
 #include "config/Config.h"
 
 using namespace apex3;
@@ -61,4 +62,251 @@ APX_TEST(config_accepts_legacy_apex3_root) {
     std::string error;
     APX_CHECK(config.loadString("<apex3><server port=\"7000\"/></apex3>", error));
     APX_CHECK_EQ(config.server.port, 7000);
+}
+
+// ------------------------------------------------------------- new sections
+
+APX_TEST(config_server_identity_defaults_on) {
+    // The runtime is proud of itself by default: Server / X-Powered-By and the
+    // console script are sent unless the project opts out.
+    Config config = Config::defaults();
+    APX_CHECK(config.server.identity);
+
+    std::string error;
+    APX_CHECK(config.loadString("<config><server identity=\"off\"/></config>",
+                                error));
+    APX_CHECK(!config.server.identity);
+
+    Config again = Config::defaults();
+    APX_CHECK(again.loadString("<config><server identity=\"true\"/></config>",
+                               error));
+    APX_CHECK(again.server.identity);
+}
+
+APX_TEST(config_errors_detail) {
+    Config config = Config::defaults();
+    APX_CHECK_EQ(config.errors.detail, std::string("local")); // loopback only
+    std::string error;
+    APX_CHECK(config.loadString(
+        "<config><errors detail=\"never\"/></config>", error));
+    APX_CHECK_EQ(config.errors.detail, std::string("never"));
+}
+
+APX_TEST(config_security_section) {
+    Config config = Config::defaults();
+    std::string error;
+    const char* doc =
+        "<config>\n"
+        "  <security deny=\"*.inc,*.dat\" hidden=\"true\" hosts=\"*.example.com, api.local\"\n"
+        "           rate=\"120\" window=\"30\" ban=\"60\">\n"
+        "    <headers nosniff=\"false\" frame=\"DENY\" referrer=\"no-referrer\"\n"
+        "             csp=\"default-src 'self'\" hsts=\"true\"/>\n"
+        "    <deny patterns=\"private/*\"/>\n"
+        "  </security>\n"
+        "</config>\n";
+    APX_CHECK(config.loadString(doc, error));
+    APX_CHECK_EQ(config.security.extraPatterns.size(), static_cast<std::size_t>(3));
+    APX_CHECK_EQ(config.security.extraPatterns[0], std::string("*.inc"));
+    APX_CHECK_EQ(config.security.extraPatterns[2], std::string("private/*"));
+    APX_CHECK(config.security.denyHidden);
+    APX_CHECK_EQ(config.security.hosts.size(), static_cast<std::size_t>(2));
+    APX_CHECK_EQ(config.security.rateLimit, 120);
+    APX_CHECK_EQ(config.security.rateWindow, 30);
+    APX_CHECK_EQ(config.security.rateBan, 60);
+    APX_CHECK(!config.security.nosniff);
+    APX_CHECK_EQ(config.security.frameOptions, std::string("DENY"));
+    APX_CHECK_EQ(config.security.referrerPolicy, std::string("no-referrer"));
+    APX_CHECK_EQ(config.security.contentSecurityPolicy,
+                 std::string("default-src 'self'"));
+    APX_CHECK(config.security.hsts);
+}
+
+APX_TEST(config_security_defaults) {
+    Config config = Config::defaults();
+    APX_CHECK(config.security.denyHidden);
+    APX_CHECK(config.security.nosniff);
+    APX_CHECK_EQ(config.security.frameOptions, std::string("SAMEORIGIN"));
+    APX_CHECK(config.security.rateLimit > 0);   // on by default, generously
+    APX_CHECK(config.security.extraPatterns.empty());
+    APX_CHECK(config.security.hosts.empty());   // => built-in allowlist
+    APX_CHECK(!config.security.hsts);
+}
+
+APX_TEST(config_session_section) {
+    Config config = Config::defaults();
+    APX_CHECK(!config.session.configured); // no <session> element at all
+    std::string error;
+    const char* doc =
+        "<config>\n"
+        "  <session secret-env=\"APEX3_SECRET\" cookie=\"sid\"\n"
+        "           samesite=\"strict\" secure=\"true\" maxage=\"60\"/>\n"
+        "</config>\n";
+    APX_CHECK(config.loadString(doc, error));
+    APX_CHECK(config.session.enabled);
+    APX_CHECK(config.session.configured); // explicit <session> element
+    APX_CHECK_EQ(config.session.secretEnv, std::string("APEX3_SECRET"));
+    APX_CHECK_EQ(config.session.cookieName, std::string("sid"));
+    APX_CHECK_EQ(config.session.sameSite, std::string("strict"));
+    APX_CHECK(config.session.secure);
+    APX_CHECK_EQ(config.session.maxAge, 60);
+    // Unset secret -> no signing key (development mode, documented).
+    APX_CHECK(config.sessionSecret().empty());
+}
+
+APX_TEST(config_session_secret_sources) {
+    std::string error;
+
+    // Inline secret (simplest, but it lives in config.xml).
+    Config inlineCfg = Config::defaults();
+    APX_CHECK(inlineCfg.loadString(
+        "<config><session secret=\"inline-secret\"/></config>", error));
+    APX_CHECK_EQ(inlineCfg.sessionSecret(), std::string("inline-secret"));
+
+    // secret-file: first line of a file, so the key stays out of config.xml
+    // (same trick as <connection password-file=.../>).
+    std::string dir = "apex3_test_session_secret_dir";
+    fs::createDirectories(dir);
+    std::string secretPath = fs::join(dir, "session.key");
+    fs::writeFileBytes(secretPath, "  file-secret  \nsecond line\n");
+
+    Config fromFile = Config::defaults();
+    APX_CHECK(fromFile.loadString(
+        "<config><session secret-file=\"" +
+            fs::toForwardSlashes(secretPath) + "\"/></config>",
+        error));
+    APX_CHECK_EQ(fromFile.sessionSecret(), std::string("file-secret"));
+
+    // An unset environment variable falls through to the file.
+    _putenv_s("APEX3_TEST_SESSION_MISSING", "");
+    Config envThenFile = Config::defaults();
+    APX_CHECK(envThenFile.loadString(
+        "<config><session secret-env=\"APEX3_TEST_SESSION_MISSING\" secret-file=\"" +
+            fs::toForwardSlashes(secretPath) + "\"/></config>",
+        error));
+    APX_CHECK_EQ(envThenFile.sessionSecret(), std::string("file-secret"));
+
+    // A set environment variable wins over the file.
+    _putenv_s("APEX3_TEST_SESSION_SET", "from-env");
+    Config fromEnv = Config::defaults();
+    APX_CHECK(fromEnv.loadString(
+        "<config><session secret-env=\"APEX3_TEST_SESSION_SET\" secret-file=\"" +
+            fs::toForwardSlashes(secretPath) + "\"/></config>",
+        error));
+    APX_CHECK_EQ(fromEnv.sessionSecret(), std::string("from-env"));
+
+    // Disabling sessions hides the secret entirely.
+    inlineCfg.session.enabled = false;
+    APX_CHECK(inlineCfg.sessionSecret().empty());
+
+    fs::removeDirectoryRecursive(dir);
+}
+
+APX_TEST(config_log_section) {
+    Config config = Config::defaults();
+    APX_CHECK(!config.log.enabled); // off by default
+    std::string error;
+
+    // Naming a file turns logging on without repeating `enabled="true"`.
+    APX_CHECK(config.loadString("<config><log file=\"access.log\"/></config>",
+                                error));
+    APX_CHECK(config.log.enabled);
+    APX_CHECK_EQ(config.log.file, std::string("access.log"));
+
+    // An explicit `enabled` attribute always wins.
+    Config off = Config::defaults();
+    APX_CHECK(off.loadString(
+        "<config><log enabled=\"false\" file=\"access.log\"/></config>", error));
+    APX_CHECK(!off.log.enabled);
+
+    Config combined = Config::defaults();
+    APX_CHECK(combined.loadString(
+        "<config><log file=\"a.log\" format=\"combined\"/></config>", error));
+    APX_CHECK_EQ(combined.log.format, std::string("combined"));
+}
+
+APX_TEST(config_database_section) {
+    Config config = Config::defaults();
+    std::string error;
+    const char* doc =
+        "<config>\n"
+        "  <database default=\"app\">\n"
+        "    <connection name=\"app\" driver=\"sqlite\" path=\"./data/app.db\"/>\n"
+        "    <connection name=\"reports\" driver=\"mysql\"\n"
+        "                host=\"db.internal\" port=\"3307\" dbname=\"reports\"\n"
+        "                user=\"reader\" password-env=\"REPORTS_PW\"\n"
+        "                charset=\"utf8\" timeout=\"9\"/>\n"
+        "    <connection name=\"warehouse\" driver=\"odbc\"\n"
+        "                dsn=\"Driver={MariaDB ODBC 3.1 Driver};Server=wh;\"/>\n"
+        "    <connection name=\"bare\" path=\"./x.db\"/>\n"
+        "  </database>\n"
+        "</config>\n";
+    APX_CHECK(config.loadString(doc, error));
+    APX_CHECK_EQ(config.database.defaultName, std::string("app"));
+    APX_CHECK_EQ(config.database.connections.size(), static_cast<std::size_t>(4));
+
+    const DatabaseConnection* app = config.findConnection("");
+    APX_CHECK(app != NULL);
+    APX_CHECK_EQ(app->name, std::string("app"));
+    APX_CHECK_EQ(app->driver, std::string("sqlite"));
+    APX_CHECK_EQ(app->path, std::string("./data/app.db"));
+
+    const DatabaseConnection* reports = config.findConnection("reports");
+    APX_CHECK(reports != NULL);
+    APX_CHECK_EQ(reports->host, std::string("db.internal"));
+    APX_CHECK_EQ(reports->port, 3307);
+    APX_CHECK_EQ(reports->database, std::string("reports"));
+    APX_CHECK_EQ(reports->charset, std::string("utf8"));
+    APX_CHECK_EQ(reports->connectTimeout, 9);
+    APX_CHECK(!reports->hasPasswordText);
+
+    const DatabaseConnection* wh = config.findConnection("warehouse");
+    APX_CHECK(wh != NULL);
+    APX_CHECK(wh->dsn.find("MariaDB ODBC") != std::string::npos);
+
+    // Driver is inferred from the path when it is not spelled out.
+    const DatabaseConnection* bare = config.findConnection("bare");
+    APX_CHECK(bare != NULL);
+    APX_CHECK_EQ(bare->driver, std::string("sqlite"));
+
+    APX_CHECK(config.findConnection("nope") == NULL);
+}
+
+APX_TEST(config_database_password_sources) {
+    std::string error;
+
+    // password-env: read from the environment (recommended).
+    _putenv_s("APEX3_TEST_DB_PW", "s3cr3t");
+    Config fromEnv = Config::defaults();
+    APX_CHECK(fromEnv.loadString(
+        "<config><database><connection name=\"a\" driver=\"sqlite\" "
+        "path=\":memory:\" password-env=\"APEX3_TEST_DB_PW\"/></database>"
+        "</config>",
+        error));
+    APX_CHECK_EQ(fromEnv.database.connections[0].password, std::string("s3cr3t"));
+    APX_CHECK(!fromEnv.database.connections[0].hasPasswordText);
+
+    // password-file: first line of a file (deny-listed + audit-flagged).
+    std::string dir = "apex3_test_secret_dir";
+    fs::createDirectories(dir);
+    fs::writeFileBytes(fs::join(dir, "pw.txt"), "  filepw\r\nsecond line\n");
+    Config fromFile = Config::defaults();
+    APX_CHECK(fromFile.loadString(
+        "<config><database><connection name=\"a\" driver=\"sqlite\" "
+        "path=\":memory:\" password-file=\"" +
+            fs::toForwardSlashes(fs::join(dir, "pw.txt")) +
+            "\"/></database></config>",
+        error));
+    APX_CHECK_EQ(fromFile.database.connections[0].password,
+                 std::string("filepw"));
+    APX_CHECK(!fromFile.database.connections[0].hasPasswordText);
+    fs::removeDirectoryRecursive(dir);
+
+    // plaintext: accepted but remembered so `apex3 audit` can warn about it.
+    Config plain = Config::defaults();
+    APX_CHECK(plain.loadString(
+        "<config><database><connection name=\"a\" driver=\"sqlite\" "
+        "path=\":memory:\" password=\"oops\"/></database></config>",
+        error));
+    APX_CHECK_EQ(plain.database.connections[0].password, std::string("oops"));
+    APX_CHECK(plain.database.connections[0].hasPasswordText);
 }

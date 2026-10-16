@@ -6,64 +6,50 @@
 #include <memory>
 #include <functional>
 
+#include "common/Db.h"
+
 struct sqlite3;
 struct sqlite3_stmt;
 
 namespace apex3 {
 
-// One value bound to a prepared-statement placeholder (a tagged struct:
-// C++14 has no std::variant and the project avoids extra dependencies).
-struct SqliteParam {
-    enum Kind { Null, Int, Float, Text };
-    Kind kind;
-    long long i;
-    double d;
-    std::string t;
+// Backwards-compatible names (the `sqlite` namespace used these before the
+// driver abstraction existed).
+typedef DbParam SqliteParam;
 
-    SqliteParam() : kind(Null), i(0), d(0.0) {}
-
-    static SqliteParam makeNull() { return SqliteParam(); }
-    static SqliteParam makeInt(long long v) {
-        SqliteParam p;
-        p.kind = Int;
-        p.i = v;
-        return p;
-    }
-    static SqliteParam makeFloat(double v) {
-        SqliteParam p;
-        p.kind = Float;
-        p.d = v;
-        return p;
-    }
-    static SqliteParam makeText(const std::string& v) {
-        SqliteParam p;
-        p.kind = Text;
-        p.t = v;
-        return p;
-    }
-};
-
-struct SqliteConn {
+// SQLite driver: the embedded database that is always available. Implements
+// the PDO-style DbConn interface so scripts can reach it through `db.open()`
+// as well as through the classic `sqlite` namespace.
+struct SqliteConn : public DbConn {
     SqliteConn();
     explicit SqliteConn(const std::string& path);
     ~SqliteConn();
 
+    // --- DbConn interface ---------------------------------------------------
+    const char* driver() const override { return "sqlite"; }
+    bool open(const DbOptions& options, std::string* errorOut = NULL) override;
+    bool exec(const std::string& sql, std::string* errorOut = NULL) override;
+    bool execPrepared(const std::string& sql,
+                      const std::vector<DbParam>& params,
+                      std::string* errorOut = NULL) override;
+    bool queryPrepared(const std::string& sql,
+                       const std::vector<DbParam>& params, DbResult& out,
+                       std::string& errorOut) override;
+    bool close() override;
+
+    // --- classic SQLite API -------------------------------------------------
     // On failure fills errorOut (when provided) with the SQLite error message.
     bool open(const std::string& path, std::string* errorOut = NULL);
-    bool close();
-    bool isOpen() const;
+    bool isOpen() const override;
     sqlite3* handle() const { return db_; }
 
     // Runs one or more ';'-separated statements. On failure fills errorOut
     // (when provided) with the SQLite error message.
-    bool exec(const std::string& sql, std::string* errorOut = NULL) const;
+    struct Row : DbRow {};
+    typedef DbResult QueryResult;
 
-    struct Row {
-        std::vector<std::string> values;
-    };
-
-    std::vector<std::string> queryHeader(const std::string& sql, std::string& errorOut) const;
-    std::vector<Row> queryRows(const std::string& sql, std::string& errorOut) const;
+    std::vector<std::string> queryHeader(const std::string& sql, std::string& errorOut);
+    std::vector<Row> queryRows(const std::string& sql, std::string& errorOut);
 
     // Prepared-statement (parameterized) form: `sql` must be a SINGLE
     // statement using `?` placeholders; trailing statements are rejected
@@ -71,29 +57,21 @@ struct SqliteConn {
     // `params.size()` exactly. execPrepared() consumes all result rows
     // (supports RETURNING clauses); queryPrepared() fills header+rows in one
     // prepare pass. On failure both fill errorOut with the SQLite message.
-    struct QueryResult {
-        std::vector<std::string> header;
-        std::vector<Row> rows;
-    };
-    bool execPrepared(const std::string& sql, const std::vector<SqliteParam>& params,
-                      std::string* errorOut = NULL) const;
-    bool queryPrepared(const std::string& sql, const std::vector<SqliteParam>& params,
-                       QueryResult& out, std::string& errorOut) const;
-
     // Rowid of the most recent successful INSERT / rows changed by the most
     // recent UPDATE or DELETE on this connection (0 when no database is open).
-    long long lastInsertId() const;
-    long long changes() const;
+    long long lastInsertId() const override;
+    long long changes() const override;
 
     std::string getVersion() const;
+    std::string version() const override;
 
 private:
     // Prepares sql, rejects trailing statements (only whitespace/comments may
     // follow) and binds params. On success *stmtOut holds the statement —
     // NULL when sql contains no statement (empty/comment-only input), which
     // callers treat as a successful no-op.
-    bool prepareBound(const std::string& sql, const std::vector<SqliteParam>& params,
-                      sqlite3_stmt** stmtOut, std::string& errorOut) const;
+    bool prepareBound(const std::string& sql, const std::vector<DbParam>& params,
+                      sqlite3_stmt** stmtOut, std::string& errorOut);
 
     sqlite3* db_ = nullptr;
 };

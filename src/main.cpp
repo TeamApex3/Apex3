@@ -8,6 +8,7 @@
 #include "apex3/apex3.h"
 #include "ast/Ast.h"
 #include "common/Diagnostics.h"
+#include "common/Db.h"
 #include "common/Fs.h"
 #include "common/Source.h"
 #include "config/Config.h"
@@ -17,6 +18,7 @@
 #include "packages/PackageManager.h"
 #include "parser/TemplateParser.h"
 #include "server/HttpServer.h"
+#include "server/Security.h"
 #include "template/TemplateScanner.h"
 
 using namespace apex3;
@@ -39,7 +41,8 @@ void printUsage(std::ostream& out) {
     out << "  lint <file>         Check a template for structural problems\n";
     out << "  parse <file>        Lex and parse server-side code, print the AST\n";
     out << "  tokens <file>       Print the token stream of server-side code\n";
-    out << "  serve [port]        Start the live HTTP server (hot reload)\n\n";
+    out << "  serve [port]        Start the live HTTP server (hot reload)\n";
+    out << "  audit               Security audit of config + served tree\n\n";
     out << "Packages (node-like):\n";
     out << "  -i [name|url|file]  Install (no arg: install from config.xml)\n";
     out << "  -r <name>           Remove a package\n";
@@ -176,7 +179,8 @@ int cmdRun(const Config& config, const std::string& file) {
 
     Renderer renderer(source, diagnostics, std::cout,
                       makeImportResolver(config, file), NULL,
-                      config.vm.enabled ? Engine::Bytecode : Engine::Tree);
+                      config.vm.enabled ? Engine::Bytecode : Engine::Tree,
+                      &config);
     renderer.render(segments);
 
     diagnostics.print(std::cerr);
@@ -342,6 +346,357 @@ int cmdPack(const Config& config, bool global, const std::string& foundPath,
     return 0;
 }
 
+// --- apex3 audit -------------------------------------------------------------
+// Walks the configuration + the served tree and reports anything that would
+// expose the deployment: files the server refuses to serve, credentials in
+// plaintext, weak error/reporting settings, disabled rate limiting, an
+// anonymous-vs-identified server, the available database drivers...
+//
+// Exit code: 0 = clean, 1 = warnings, 2 = critical findings (CI friendly).
+
+namespace audit {
+
+enum Level { kOk, kInfo, kWarn, kCritical };
+
+struct Finding {
+    Level level;
+    std::string text;
+};
+
+int levelRank(Level level) {
+    switch (level) {
+    case kCritical: return 3;
+    case kWarn: return 2;
+    case kInfo: return 1;
+    default: return 0;
+    }
+}
+
+const char* levelTag(Level level) {
+    switch (level) {
+    case kCritical: return "CRITICAL";
+    case kWarn: return "WARNING ";
+    case kInfo: return "info     ";
+    default: return "ok       ";
+    }
+}
+
+// Collects `out` files under `dir` that match `patterns` (glob). Depth and
+// count are capped so an audit of a huge tree still finishes instantly.
+void scan(const std::string& dir, const std::vector<std::string>& patterns,
+          int depth, int& budget, std::vector<std::string>& out) {
+    if (depth < 0 || budget <= 0) return;
+    std::vector<fs::DirEntry> entries = fs::listDirectory(dir);
+    for (std::size_t i = 0; i < entries.size() && budget > 0; ++i) {
+        const fs::DirEntry& entry = entries[i];
+        std::string path = fs::join(dir, entry.name);
+        if (entry.isDirectory) {
+            bool hidden = !entry.name.empty() && entry.name[0] == '.';
+            if (hidden) {
+                // Report the hidden directory itself, then do not descend:
+                // .git/.svn contents are noise, their existence is the point.
+                if (budget > 0) {
+                    out.push_back(fs::toForwardSlashes(path) + "/");
+                    --budget;
+                }
+                continue;
+            }
+            if (entry.name == "apex3_packages") continue; // installed store
+            scan(path, patterns, depth - 1, budget, out);
+        } else {
+            std::string lower = entry.name;
+            for (std::size_t k = 0; k < lower.size(); ++k) {
+                if (lower[k] >= 'A' && lower[k] <= 'Z') {
+                    lower[k] = static_cast<char>(lower[k] + 32);
+                }
+            }
+            for (std::size_t k = 0; k < patterns.size(); ++k) {
+                if (server::globMatch(patterns[k], lower)) {
+                    out.push_back(fs::toForwardSlashes(path));
+                    --budget;
+                    break;
+                }
+            }
+        }
+    }
+}
+
+} // namespace audit
+
+int cmdAudit(const Config& config, const std::string& configFile) {
+    using namespace audit;
+
+    std::vector<Finding> findings;
+    std::string root = fs::absolute(config.server.root);
+    std::string rootSlash = fs::toForwardSlashes(root);
+
+    std::cout << "apex3 audit — server " << APEX3_VERSION_STRING << "\n";
+    std::cout << "  config : "
+              << (configFile.empty() ? "(defaults)" : configFile) << "\n";
+    std::cout << "  root   : " << rootSlash << "\n";
+    std::cout << "  listen : " << config.server.host << ":"
+              << config.server.port << "\n\n";
+
+    // --- 1. Files the server refuses to serve --------------------------------
+    std::vector<std::string> patterns;
+    patterns.push_back("config.xml");
+    patterns.push_back(".env");
+    patterns.push_back(".env.*");
+    patterns.push_back("*.env");
+    patterns.push_back("*.sql");
+    patterns.push_back("*.db");
+    patterns.push_back("*.sqlite");
+    patterns.push_back("*.sqlite3");
+    patterns.push_back("*.log");
+    patterns.push_back("*.key");
+    patterns.push_back("*.pem");
+    patterns.push_back("*.bak");
+    patterns.push_back("*.old");
+    patterns.push_back("*.lock");
+
+    int budget = 64;
+    std::vector<std::string> sensitive;
+    if (fs::isDirectory(root)) {
+        scan(root, patterns, 3, budget, sensitive);
+    } else {
+        findings.push_back({kWarn, "served root does not exist: " + rootSlash});
+    }
+
+    bool configInRoot = false;
+    if (fs::isFile(fs::join(root, "config.xml"))) configInRoot = true;
+
+    if (sensitive.empty() && !configInRoot) {
+        findings.push_back(
+            {kOk, "no credential/database/backup files inside the served root"});
+    } else {
+        for (std::size_t i = 0; i < sensitive.size(); ++i) {
+            bool blocked = server::isDeniedPath(
+                config, sensitive[i].substr(
+                            sensitive[i].find(rootSlash) == 0
+                                ? rootSlash.size() + (rootSlash.back() == '/' ? 0 : 1)
+                                : 0));
+            if (blocked) {
+                findings.push_back({kInfo, "blocked by the deny list (served as 404): " +
+                                               sensitive[i]});
+            } else {
+                findings.push_back({kWarn, "sensitive file inside the web root: " +
+                                               sensitive[i]});
+            }
+        }
+        if (configInRoot) {
+            findings.push_back(
+                {kInfo,
+                 "config.xml sits inside the served root — the server answers "
+                 "404 for it; keep credentials out of the web root anyway"});
+        }
+    }
+
+    // --- 2. Network exposure -------------------------------------------------
+    if (config.server.host == "0.0.0.0" || config.server.host == "*" ||
+        config.server.host.empty()) {
+        findings.push_back(
+            {kWarn, "listening on every interface (" +
+                        (config.server.host.empty() ? std::string("0.0.0.0")
+                                                    : config.server.host) +
+                        ") — put a firewall or reverse proxy in front"});
+    } else if (fs::isLoopbackAddress(config.server.host)) {
+        findings.push_back({kOk, "listening on loopback only (" +
+                                     config.server.host + ")"});
+    } else {
+        findings.push_back({kInfo, "listening on " + config.server.host});
+    }
+
+    if (config.security.hosts.empty()) {
+        findings.push_back({kOk,
+                            "Host header allowlist active (DNS-rebinding "
+                            "protection) — defaults in effect"});
+    } else if (config.security.hosts.size() == 1 &&
+               config.security.hosts[0] == "*") {
+        findings.push_back({kWarn, "Host header check disabled (hosts=\"*\")"});
+    }
+
+    // --- 3. Rate limiting ----------------------------------------------------
+    if (config.security.rateLimit <= 0) {
+        findings.push_back({kWarn,
+                            "rate limiting is OFF — enable it with "
+                            "<security rate=\"300\" window=\"60\"/>"});
+    } else {
+        findings.push_back({kOk, "rate limiting: " +
+                                     std::to_string(config.security.rateLimit) +
+                                     " requests / " +
+                                     std::to_string(config.security.rateWindow) +
+                                     "s, ban " +
+                                     std::to_string(config.security.rateBan) +
+                                     "s"});
+    }
+
+    // --- 4. Error reporting --------------------------------------------------
+    if (config.errors.detail == "always") {
+        findings.push_back({kWarn,
+                            "errors detail=\"always\" — file paths and source "
+                            "lines are shown to remote visitors too"});
+    } else if (config.errors.detail == "never") {
+        findings.push_back({kOk, "errors detail=\"never\" (generic pages for "
+                                 "everybody)"});
+    } else {
+        findings.push_back({kOk,
+                            "errors detail=\"local\" — full detail for "
+                            "loopback clients only"});
+    }
+    if (config.errors.mode == "report") {
+        findings.push_back({kInfo,
+                            "errors mode=\"report\" — errors keep serving with "
+                            "the overlay instead of crashing"});
+    } else {
+        findings.push_back({kInfo, "errors mode=\"throw\" — first error is "
+                                   "fatal"});
+    }
+
+    // --- 5. Session ----------------------------------------------------------
+    if (config.session.enabled) {
+        if (config.sessionSecret().empty()) {
+            if (config.session.configured) {
+                // <session> is spelled out, so sessions are meant to be used.
+                findings.push_back(
+                    {kWarn,
+                     "<session> is configured but has no signing secret — "
+                     "anyone can forge the apex3_session cookie; set "
+                     "secret-env=\"APEX3_SESSION_SECRET\" or secret-file="});
+            } else {
+                findings.push_back(
+                    {kInfo,
+                     "sessions are unsigned (no <session secret.../> yet) — "
+                     "add secret-env= or secret-file= once you start using "
+                     "setSession()"});
+            }
+        } else {
+            std::string secretSource = "config.xml";
+            if (!config.session.secretEnv.empty()) {
+                secretSource =
+                    "environment variable " + config.session.secretEnv;
+            } else if (!config.session.secretFile.empty()) {
+                secretSource = "file " + config.session.secretFile;
+            }
+            findings.push_back(
+                {kOk, "session cookies are signed (HMAC-SHA256) — secret from " +
+                          secretSource});
+        }
+        if (!config.session.secure) {
+            findings.push_back({kInfo,
+                                "session cookie has no Secure flag (fine for "
+                                "local http, set secure=\"true\" behind TLS)"});
+        }
+    } else {
+        findings.push_back({kInfo, "sessions are disabled"});
+    }
+
+    // --- 6. Credentials in the config ---------------------------------------
+    bool plaintext = false;
+    for (std::size_t i = 0; i < config.database.connections.size(); ++i) {
+        if (config.database.connections[i].hasPasswordText) {
+            plaintext = true;
+            findings.push_back(
+                {kWarn, "connection '" + config.database.connections[i].name +
+                            "' stores its password in plaintext in config.xml — "
+                            "use password-env= or password-file="});
+        }
+    }
+    if (!plaintext && !config.database.connections.empty()) {
+        findings.push_back({kOk, std::to_string(config.database.connections.size()) +
+                                     " database connection(s), none with a "
+                                     "plaintext password"});
+    }
+
+    // --- 7. Log --------------------------------------------------------------
+    if (config.log.enabled && !config.log.file.empty()) {
+        findings.push_back({kOk, "access log: " +
+                                     fs::toForwardSlashes(config.log.file) +
+                                     (config.log.format == "combined"
+                                          ? " (combined)"
+                                          : " (common)")});
+    } else {
+        findings.push_back({kInfo, "access log disabled (<log enabled=\"true\" "
+                                   "file=\"access.log\"/>)"});
+    }
+
+    // --- 8. Identity + headers ----------------------------------------------
+    findings.push_back(config.server.identity
+                           ? Finding{kOk,
+                                     "server identity ON — Server / "
+                                     "X-Powered-By headers and the "
+                                     "window.Apex3 console script are sent"}
+                           : Finding{kOk,
+                                     "server identity OFF — anonymous "
+                                     "responses (<server identity=\"off\"/>)"});
+    if (config.security.nosniff) {
+        findings.push_back({kOk,
+                            "X-Content-Type-Options: nosniff, X-Frame-Options: " +
+                                (config.security.frameOptions.empty()
+                                     ? std::string("(off)")
+                                     : config.security.frameOptions)});
+    } else {
+        findings.push_back({kWarn, "X-Content-Type-Options: nosniff disabled"});
+    }
+    if (config.security.contentSecurityPolicy.empty()) {
+        findings.push_back({kInfo,
+                            "no Content-Security-Policy — add one with "
+                            "<security><headers csp=\"default-src 'self'\"/>"
+                            "</security>"});
+    } else {
+        findings.push_back({kOk, "Content-Security-Policy set"});
+    }
+    if (config.security.hsts) {
+        findings.push_back({kOk, "HSTS enabled"});
+    } else {
+        findings.push_back({kInfo,
+                            "HSTS off (enable with <security><headers "
+                            "hsts=\"true\"/></security> once behind TLS)"});
+    }
+
+    // --- 9. Database drivers -------------------------------------------------
+    std::vector<std::string> drivers = availableDbDrivers();
+    std::string driverList;
+    for (std::size_t i = 0; i < drivers.size(); ++i) {
+        if (i) driverList += ", ";
+        driverList += drivers[i];
+    }
+    findings.push_back({kInfo, "database drivers in this build: " + driverList});
+    if (!isDbDriverAvailable("mysql") &&
+        config.database.defaultName.empty() == false) {
+        for (std::size_t i = 0; i < config.database.connections.size(); ++i) {
+            std::string d = config.database.connections[i].driver;
+            if ((d == "mysql" || d == "mariadb") && !isDbDriverAvailable(d)) {
+                findings.push_back({kCritical,
+                                    "connection '" +
+                                        config.database.connections[i].name +
+                                        "' needs the mysql driver, which is "
+                                        "not compiled in (build with "
+                                        "APEX3_WITH_MARIADB, or use "
+                                        "driver=\"odbc\")"});
+            }
+        }
+    }
+
+    // --- report ---------------------------------------------------------------
+    int criticals = 0, warnings = 0;
+    for (std::size_t i = 0; i < findings.size(); ++i) {
+        if (findings[i].level == kOk) continue;
+        std::cout << "[" << levelTag(findings[i].level) << "] "
+                  << findings[i].text << "\n";
+        if (findings[i].level == kCritical) ++criticals;
+        if (findings[i].level == kWarn) ++warnings;
+    }
+    int oks = 0;
+    for (std::size_t i = 0; i < findings.size(); ++i) {
+        if (findings[i].level == kOk) ++oks;
+    }
+    std::cout << "\n" << oks << " ok, " << warnings << " warning(s), "
+              << criticals << " critical\n";
+    if (criticals > 0) return 2;
+    if (warnings > 0) return 1;
+    return 0;
+}
+
 } // namespace
 
 int main(int argc, char** argv) {
@@ -457,6 +812,11 @@ int main(int argc, char** argv) {
         return cmdTokens(config, arg1);
     }
     if (command == "serve") return cmdServe(config, arg1);
+    if (command == "audit") {
+        // `foundPath` is where the config was actually discovered from when
+        // no -c was given; empty means "pure defaults".
+        return cmdAudit(config, configPath.empty() ? foundPath : configPath);
+    }
     if (command == "install") return cmdInstall(config, global, foundPath, arg1);
     if (command == "remove") return cmdRemove(config, global, foundPath, arg1);
     if (command == "update") return cmdUpdate(config, global, foundPath, arg1);

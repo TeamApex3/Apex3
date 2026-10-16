@@ -4,6 +4,7 @@
 #include <fstream>
 #include <sstream>
 
+#include "common/Fs.h"
 #include "common/Xml.h"
 
 namespace apex3 {
@@ -24,6 +25,7 @@ int parseInt(const std::string& value, int fallback) {
     return static_cast<int>(parsed);
 }
 
+// Splits on ',' or ' ' (both are accepted separators in attribute lists).
 std::vector<std::string> splitList(const std::string& value) {
     std::vector<std::string> out;
     std::string current;
@@ -39,6 +41,20 @@ std::vector<std::string> splitList(const std::string& value) {
         }
     }
     return out;
+}
+
+// Reads the FIRST line of a file (used by password-file). Surrounding
+// whitespace is trimmed; anything after the line break is ignored. Empty when
+// the file is missing or blank.
+std::string readSecretFile(const std::string& path) {
+    std::string bytes;
+    if (!fs::readFileBytes(path, bytes)) return std::string();
+    std::size_t end = bytes.find_first_of("\r\n");
+    if (end == std::string::npos) end = bytes.size();
+    while (end > 0 && (bytes[end - 1] == ' ' || bytes[end - 1] == '\t')) --end;
+    std::size_t begin = 0;
+    while (begin < end && (bytes[begin] == ' ' || bytes[begin] == '\t')) ++begin;
+    return bytes.substr(begin, end - begin);
 }
 
 } // namespace
@@ -64,14 +80,18 @@ bool Config::loadString(const std::string& text, std::string& error) {
     }
 
     if (const XmlNode* serverNode = root.child("server")) {
-        if (serverNode->hasAttr("host")) server.host = serverNode->attr("host");
+        if (serverNode->hasAttr("host")) server.host = fs::expandEnv(serverNode->attr("host"));
         if (serverNode->hasAttr("port")) server.port = parseInt(serverNode->attr("port"), server.port);
-        if (serverNode->hasAttr("root")) server.root = serverNode->attr("root");
+        if (serverNode->hasAttr("root")) server.root = fs::expandEnv(serverNode->attr("root"));
+        if (serverNode->hasAttr("identity")) {
+            server.identity = parseBool(serverNode->attr("identity"), server.identity);
+        }
     }
 
     if (const XmlNode* errorsNode = root.child("errors")) {
         if (errorsNode->hasAttr("mode")) errors.mode = errorsNode->attr("mode");
         if (errorsNode->hasAttr("overlay")) errors.overlay = parseBool(errorsNode->attr("overlay"), errors.overlay);
+        if (errorsNode->hasAttr("detail")) errors.detail = errorsNode->attr("detail");
     }
 
     if (const XmlNode* vmNode = root.child("vm")) {
@@ -131,6 +151,124 @@ bool Config::loadString(const std::string& text, std::string& error) {
         }
     }
 
+    // --- <security deny="..." ...> -------------------------------------------
+    if (const XmlNode* sec = root.child("security")) {
+        if (sec->hasAttr("deny")) {
+            std::vector<std::string> extra = splitList(sec->attr("deny"));
+            security.extraPatterns.insert(security.extraPatterns.end(),
+                                          extra.begin(), extra.end());
+        }
+        if (sec->hasAttr("hidden")) {
+            security.denyHidden = parseBool(sec->attr("hidden"), security.denyHidden);
+        }
+        if (sec->hasAttr("hosts")) {
+            security.hosts = splitList(sec->attr("hosts"));
+        }
+        if (sec->hasAttr("rate")) security.rateLimit = parseInt(sec->attr("rate"), security.rateLimit);
+        if (sec->hasAttr("window")) security.rateWindow = parseInt(sec->attr("window"), security.rateWindow);
+        if (sec->hasAttr("ban")) security.rateBan = parseInt(sec->attr("ban"), security.rateBan);
+
+        for (std::size_t i = 0; i < sec->children.size(); ++i) {
+            const XmlNode& child = sec->children[i];
+            if (child.name == "deny") {
+                if (child.hasAttr("patterns")) {
+                    std::vector<std::string> extra =
+                        splitList(child.attr("patterns"));
+                    security.extraPatterns.insert(security.extraPatterns.end(),
+                                                  extra.begin(), extra.end());
+                }
+                security.denyHidden = parseBool(child.attr("hidden"),
+                                                security.denyHidden);
+            } else if (child.name == "headers") {
+                security.nosniff = parseBool(child.attr("nosniff"), security.nosniff);
+                if (child.hasAttr("frame")) security.frameOptions = child.attr("frame");
+                if (child.hasAttr("referrer")) security.referrerPolicy = child.attr("referrer");
+                if (child.hasAttr("csp")) security.contentSecurityPolicy = child.attr("csp");
+                security.hsts = parseBool(child.attr("hsts"), security.hsts);
+            } else if (child.name == "hosts") {
+                if (child.hasAttr("allow")) {
+                    security.hosts = splitList(child.attr("allow"));
+                }
+            } else if (child.name == "rate") {
+                security.rateLimit = parseInt(child.attr("limit"), security.rateLimit);
+                security.rateWindow = parseInt(child.attr("window"), security.rateWindow);
+                security.rateBan = parseInt(child.attr("ban"), security.rateBan);
+            }
+        }
+    }
+
+    // --- <session ...> -------------------------------------------------------
+    if (const XmlNode* ses = root.child("session")) {
+        session.configured = true;
+        session.enabled = parseBool(ses->attr("enabled"), session.enabled);
+        if (ses->hasAttr("secret")) session.secret = fs::expandEnv(ses->attr("secret"));
+        if (ses->hasAttr("secret-env")) session.secretEnv = ses->attr("secret-env");
+        if (ses->hasAttr("secret-file")) {
+            session.secretFile = fs::expandEnv(ses->attr("secret-file"));
+        }
+        if (ses->hasAttr("cookie")) session.cookieName = ses->attr("cookie");
+        if (ses->hasAttr("samesite")) session.sameSite = ses->attr("samesite");
+        session.secure = parseBool(ses->attr("secure"), session.secure);
+        if (ses->hasAttr("maxage")) session.maxAge = parseInt(ses->attr("maxage"), session.maxAge);
+    }
+
+    // --- <log ...> -----------------------------------------------------------
+    if (const XmlNode* logNode = root.child("log")) {
+        bool enabledGiven = logNode->hasAttr("enabled");
+        log.enabled = parseBool(logNode->attr("enabled"), log.enabled);
+        // Naming a log file implies turning logging on (unless `enabled` is
+        // spelled out explicitly, which wins).
+        if (logNode->hasAttr("file")) {
+            log.file = fs::expandEnv(logNode->attr("file"));
+            if (!log.file.empty() && !enabledGiven) log.enabled = true;
+        }
+        if (logNode->hasAttr("format")) log.format = logNode->attr("format");
+        for (std::size_t i = 0; i < logNode->children.size(); ++i) {
+            const XmlNode& child = logNode->children[i];
+            if (child.name == "file" && !child.text.empty()) {
+                log.file = fs::expandEnv(child.text);
+                if (!enabledGiven) log.enabled = true;
+            }
+        }
+    }
+
+    // --- <database default="..."><connection .../></database> ----------------
+    if (const XmlNode* dbNode = root.child("database")) {
+        database.defaultName = dbNode->attr("default");
+        for (std::size_t i = 0; i < dbNode->children.size(); ++i) {
+            const XmlNode& child = dbNode->children[i];
+            if (child.name != "connection") continue;
+            DatabaseConnection conn;
+            conn.name = child.attr("name");
+            conn.driver = child.attr("driver");
+            conn.host = fs::expandEnv(child.attr("host", conn.host));
+            conn.port = parseInt(child.attr("port"), conn.port);
+            conn.database = fs::expandEnv(child.attr("database", child.attr("dbname")));
+            conn.user = fs::expandEnv(child.attr("user"));
+            conn.charset = child.attr("charset", conn.charset);
+            conn.path = fs::expandEnv(child.attr("path"));
+            conn.dsn = fs::expandEnv(child.attr("dsn"));
+            conn.connectTimeout = parseInt(child.attr("timeout"), conn.connectTimeout);
+
+            // Secrets: prefer indirection over plaintext.
+            if (child.hasAttr("password-env")) {
+                conn.password = fs::getEnv(child.attr("password-env"));
+            } else if (child.hasAttr("password-file")) {
+                conn.password =
+                    readSecretFile(fs::expandEnv(child.attr("password-file")));
+            } else if (child.hasAttr("password")) {
+                conn.password = fs::expandEnv(child.attr("password"));
+                conn.hasPasswordText = true;
+            }
+            if (conn.driver.empty()) {
+                // Infer the driver from the DSN / path when it is not given.
+                if (!conn.path.empty()) conn.driver = "sqlite";
+                else if (conn.dsn.find("Driver=") == 0) conn.driver = "odbc";
+            }
+            if (!conn.name.empty()) database.connections.push_back(conn);
+        }
+    }
+
     return true;
 }
 
@@ -154,6 +292,29 @@ bool Config::isApex3File(const std::string& path) const {
         }
     }
     return false;
+}
+
+const DatabaseConnection* Config::findConnection(const std::string& name) const {
+    std::string wanted = name;
+    if (wanted.empty()) wanted = database.defaultName;
+    if (wanted.empty()) return NULL;
+    for (std::size_t i = 0; i < database.connections.size(); ++i) {
+        if (database.connections[i].name == wanted) {
+            return &database.connections[i];
+        }
+    }
+    return NULL;
+}
+
+std::string Config::sessionSecret() const {
+    if (!session.enabled) return std::string();
+    if (!session.secret.empty()) return session.secret;
+    if (!session.secretEnv.empty()) {
+        std::string fromEnv = fs::getEnv(session.secretEnv);
+        if (!fromEnv.empty()) return fromEnv; // unset variable => try the file
+    }
+    if (!session.secretFile.empty()) return readSecretFile(session.secretFile);
+    return std::string();
 }
 
 } // namespace apex3

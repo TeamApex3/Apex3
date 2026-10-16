@@ -1,0 +1,48 @@
+<!DOCTYPE html>
+<html>
+<head>
+  <title>Apex3 db — SQLite</title>
+</head>
+<body>
+  <apex3>
+      // db.* is the PDO-style namespace: the same API talks to SQLite,
+      // ODBC (any SQL server) or MySQL/MariaDB.
+      // Never name the handle `db` - that would shadow the namespace.
+      let conn = db.open("sqlite:contacts.db");
+
+      db.exec(conn, "CREATE TABLE IF NOT EXISTS contacts (" +
+                    "id INTEGER PRIMARY KEY, name TEXT, email TEXT)");
+      db.exec(conn, "DELETE FROM contacts");
+
+      // ? placeholders bind values safely: user input can never change the SQL.
+      db.exec(conn, "INSERT INTO contacts (name, email) VALUES (?, ?)",
+                  ["Ada", "ada@example.com"]);
+      db.exec(conn, "INSERT INTO contacts (name, email) VALUES (?, ?)",
+                  ["Linus", "linus@example.com"]);
+
+      // query() returns [header, row, row, ...].
+      let rows = db.query(conn, "SELECT id, name, email FROM contacts" +
+                                " ORDER BY id");
+  </apex3>
+
+  <h1>Contacts</h1>
+  <table border="1" cellpadding="6">
+    <apex3>
+        for (let r = 0; r < len(rows); r = r + 1) {
+            Write("<tr>");
+            for (let c = 0; c < len(rows[r]); c = c + 1) {
+                Write("<td>" + rows[r][c] + "</td>");
+            }
+            Write("</tr>");
+        }
+    </apex3>
+  </table>
+
+  <p>
+    Driver: <apex3= db.driver(conn) ><br>
+    SQLite: <apex3= db.version(conn) >
+  </p>
+
+  <apex3> db.close(conn); </apex3>
+</body>
+</html>

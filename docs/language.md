@@ -186,8 +186,16 @@ alt dizinlere uygulanır).
 
 ```xml
 <config>
-  <server host="127.0.0.1" port="8080" root="./examples"/>
-  <errors mode="report" overlay="true"/>
+  <server host="127.0.0.1" port="8080" root="./examples" identity="on"/>
+  <errors mode="report" overlay="true" detail="local"/>
+  <security deny="*.inc" hidden="true" rate="300" window="60" ban="15">
+    <headers nosniff="true" frame="SAMEORIGIN" referrer="strict-origin-when-cross-origin"
+             csp="" hsts="false"/>
+    <deny patterns="private/*"/>
+  </security>
+  <session secret-env="APEX3_SESSION_SECRET" cookie="apex3_session"
+           samesite="Lax" secure="false" maxage="0"/>
+  <log file="access.log" format="common"/>
   <vm enabled="true"/>
   <extensions list=".apex3,.apx3"/>
   <dependencies>
@@ -205,13 +213,40 @@ alt dizinlere uygulanır).
 | `server.host`      | `127.0.0.1`   | Dinlenecek adres                          |
 | `server.port`      | `8080`        | Dinlenecek port                           |
 | `server.root`      | `.`           | Yayın kök dizini                          |
+| `server.identity`  | `on`          | `Server`/`X-Powered-By` başlıkları + `window.Apex3` konsol betiği (`off` ile tamamen anonim) |
 | `errors.mode`      | `report`      | `report` (canlı) veya `throw` (katı)      |
 | `errors.overlay`   | `true`        | Report modunda hata sayfasını 2sn'de bir otomatik yenile |
+| `errors.detail`    | `local`       | Kaynak detayı: `local` (yalnız loopback), `always` (herkese), `never` (kimselere) |
 | `vm.enabled`       | `true`        | Bytecode VM (true) / ağaç yürütmeci (false) |
 | `extensions`       | `.apex3,.apx3`  | Tanınan dosya uzantıları                  |
 | `dependencies`     | —             | Paket bağımlılıkları                      |
 | `packages.registry`| —             | `index.xml` kayıt defteri URL'leri        |
 | `packages.install-dir` | `apex3_packages` | Kurulum dizini                       |
+| `security.deny`    | —             | Ek red listesi glob'ları (virgülle)       |
+| `security.hidden`  | `on`          | Gizli dosya/dizinleri (`.git`, `.env`...) red et              |
+| `security.hosts`   | *(yerleşik)*  | `Host:` allowlist; `*` ile kapatılır      |
+| `security.rate` / `window` / `ban` | `300`/`60`/`15` | IP başına istek limiti (sn) ve ban süresi; `rate="0"` kapatır |
+| `security.headers` | `nosniff=on`, `frame=SAMEORIGIN`, `referrer=strict-origin-when-cross-origin` | Sertlik başlıkları; `csp`/`hsts` opsiyonel |
+| `session`          | *(kapalı anahtar)* | `secret|secret-env|secret-file`, `cookie`, `samesite`, `secure`, `maxage` — bkz. §9.1 |
+| `log.file` / `format` | —         | Erişim logu (`file` yazmak loglamayı açar); `common`/`combined` |
+| `database.default` / `connection` | —      | Adlandırılmış DB bağlantıları — [database.md](database.md) |
+
+Alt dizinlerdeki `config.xml` yalnızca yukarıdaki **whitelist** alanları
+(`<errors>`, `<vm>`, extensions, güvenlik başlıkları) devralır; sunucu,
+veritabanı, session ve log ayarları yalnızca kök `config.xml`'den okunur
+(`.htaccess` mantığı).
+
+### 5.1 Güvenlik: red listesi ve `apex3 audit`
+
+Sunucu bu yolları asla servis etmez (varlık var mı doğrulanmaz → 404):
+`config.xml`, `.env*`, gizli dizinler (`.` ile başlayanlar), `*.sql`,
+`*.db`/`*.sqlite*`, `*.log`, `*.lock`, `*.key`/`*.pem`, `*.bak`/`*.old`/`*~`
+yedekleri, `apex3_packages/` ve `<security deny>` ile eklenenler.
+Yol üzerinde `..` varsa yanıt 403'tür.
+
+```powershell
+apex3 audit     # yapılandırma + servis ağacı denetimi; çıkış: 0 temiz / 1 uyarı / 2 kritik
+```
 
 Paket sistemi ayrıntıları: [packages.md](packages.md).
 
@@ -290,7 +325,38 @@ Namespace'ler:
 | `json`    | `stringify parse` (nesneler `[[anahtar,değer],...]` çift dizisi olarak) |
 | `http`    | `get(url)`; `post/put/delete(url [, gövde [, başlıklar]])`; `request(yöntem, url [, gövde [, başlıklar]])` → `[durum, gövde]`; ağ/HTTP hatası çalışma zamanı hatası verir (başlıklar: `"Ad: değer"` metin dizisi) |
 | `sqlite`  | `version() open(yol) close(h) exec(h, sql [, params]) query(h, sql [, params]) lastId(h) changes(h) begin(h) commit(h) rollback(h)` — `?` placeholder'ları `params` dizisiyle bağlanır (sql enjeksiyonuna karşı) |
+| `db`      | `open([ad \| dsn [, kullanıcı [, şifre]]]) drivers() driver(h) version(h) exec(h, sql [, params]) query(h, sql [, params]) close(h) lastId(h) changes(h) begin(h) commit(h) rollback(h)` — her SQL sunucusuna (sqlite/odbc/mysql); ayrıntı: [database.md](database.md) |
 | `Apex3`   | `Info([anahtar])` — çalışma zamanı bilgisi veya tam ekran bilgi sayfası (bkz. §4.2) |
+
+Oturum yerleşikleri (§9.1):
+
+| Ad | Anlamı |
+|----|--------|
+| `session(anahtar)` | Oturumdan değer okur (yoksa `nil`) |
+| `setSession(anahtar, değer)` | Oturumdan değer yazar; yanıt `Set-Cookie` alır |
+| `destroySession()` | Oturumu sonlandırır (`Max-Age=0` ile silinir) |
+
+### 9.1 İmzalı oturumlar
+
+`<session secret-env="APEX3_SESSION_SECRET"/>` tanımlandığında cookie değeri
+`<hmac-sha256-hex>.<yüzde-kodlu-yük>` biçimindedir:
+
+```xml
+<session secret-env="APEX3_SESSION_SECRET"   <!-- önerilen -->
+         cookie="apex3_session" samesite="Lax"
+         secure="true" maxage="3600"/>
+```
+
+- `secret`, `secret-env` (ortam değişkeni) veya `secret-file` (dosyanın ilk
+  satırı) ile verilebilir; sırrı olan bir projede imzasız/bozulmuş cookie
+  **görmezden gelinir** (oturum boş başlar) — ziyaretçi içeriği değiştiremez.
+- Sırrı olmayan projelerde cookie imzasız klasik `k=v&k=v` biçiminde gider
+  (geliştirme modu, geriye dönük uyum).
+- Payload `;`, `=` ve CR/LF içeremez (percent-encode) → `Set-Cookie`
+  başlığı parçalanamaz.
+- `apex3 audit`, secret tanımlı değilse bu durumu uyarı olarak bildirir.
+
+Tüm anahtarlar iki motorda da aynı davranış ve aynı hata mesajını üretir.
 
 ### Çekirdek Hata Mesajları (İngilizce, parite testli)
 

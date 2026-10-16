@@ -49,10 +49,15 @@ std::string runVm(const std::string& code, Diagnostics& diagnostics,
 }
 
 void checkParity(const std::string& code,
-                 const ImportResolver& resolver = ImportResolver()) {
+                 const ImportResolver& resolver = ImportResolver(),
+                 const std::string& resetFile = std::string()) {
     Diagnostics treeDiag;
     Diagnostics vmDiag;
+    // Tests that touch the filesystem (database files, imported modules) start
+    // from the same state for each engine so the comparison is meaningful.
+    if (!resetFile.empty()) std::remove(resetFile.c_str());
     std::string treeOut = runTree(code, treeDiag, resolver);
+    if (!resetFile.empty()) std::remove(resetFile.c_str());
     std::string vmOut = runVm(code, vmDiag, resolver);
     if (treeOut != vmOut) {
         apxtest::fail("parity output: tree='" + treeOut + "' vm='" + vmOut +
@@ -204,6 +209,78 @@ APX_TEST(vm_parity_sqlite_param_errors) {
     // nested transaction reported by SQLite itself (shared by both engines)
     checkParity(open + "sqlite.begin(db); sqlite.begin(db);");
     std::remove("apex3_sqlite_perr.db");
+}
+
+APX_TEST(vm_parity_db_namespace) {
+    // The PDO-style `db` namespace must behave — and fail — identically in
+    // both engines. Every engine run starts from a fresh database file.
+    const std::string file = "apex3_db_parity.db";
+    const std::string open = "let c = db.open(\"sqlite:" + file + "\");";
+    auto parity = [&](const std::string& code) {
+        checkParity(code, ImportResolver(), file);
+    };
+
+    // happy path: exec, prepared params, query shape, metadata
+    parity(open +
+           "db.exec(c, \"CREATE TABLE t (id INTEGER PRIMARY KEY, name TEXT)\");"
+           "db.exec(c, \"INSERT INTO t (name) VALUES (?)\", [\"x\"]);"
+           "db.exec(c, \"INSERT INTO t (name) VALUES (?)\", [\"y\"]);"
+           "let rows = db.query(c, \"SELECT id, name FROM t ORDER BY id\");"
+           "Write(len(rows) + \"|\" + rows[0][1] + \"|\" + rows[1][1] +"
+           " \"|\" + db.lastId(c) + \"|\" + db.changes(c) +"
+           " \"|\" + db.driver(c) + \"|\" + (len(db.version(c)) > 0));");
+    // transactions
+    parity(open +
+           "db.begin(c); db.exec(c, \"INSERT INTO t (name) VALUES (?)\","
+           " [\"z\"]); db.rollback(c);"
+           "Write(len(db.query(c, \"SELECT id FROM t\")));"
+           "db.begin(c); db.commit(c);");
+    // driver inventory
+    parity("Write(len(db.drivers()) > 0);");
+
+    // --- errors: messages must be byte-identical -----------------------------
+    // arity
+    parity("db.exec(1, \"x\", [], []);");
+    parity("db.query();");
+    parity("db.close();");
+    // argument types
+    parity("db.open(123);");
+    parity("db.open(\"x\", 5);");
+    parity("db.open(\"x\", \"u\", 7);");
+    parity("db.driver(\"x\");");
+    parity("db.version(\"x\");");
+    parity("db.lastId(\"x\");");
+    parity(open + "db.exec(c, 1);");
+    parity("db.query(1, \"x\", [], []);");
+    // unknown driver in the DSN
+    parity("db.open(\"oracle:host=db\");");
+    // missing named connection (nothing declared in config.xml)
+    parity("db.open();");
+    parity("db.open(\"no_such_named_connection\");");
+    // invalid handles
+    parity("db.exec(99, \"SELECT 1\");");
+    parity("db.query(99, \"SELECT 1\");");
+    parity("db.driver(99);");
+    parity("db.version(99);");
+    parity("db.close(99);");
+    parity("db.lastId(99);");
+    parity("db.changes(99);");
+    parity("db.begin(99);");
+    parity("db.commit(99);");
+    parity("db.rollback(99);");
+    // parameterised SQL safety (shared by both engines)
+    parity(open + "db.exec(c, \"SELECT ?\", []);");
+    parity(open + "db.exec(c, \"SELECT ?, ?\", [7]);");
+    parity(open + "db.exec(c, \"SELECT 1; SELECT 2\", [1]);");
+    parity(open + "db.exec(c, \"SELECT 1\", \"x\");");
+    parity(open + "db.exec(c, \"SELECT ?\", [[1]]);");
+    parity(open + "db.query(c, \"SELECT 1\", 5);");
+    parity(open + "db.query(c, \"SELECT ?\");");
+    parity(open + "db.begin(c); db.begin(c);");
+    // a closed handle stops working instead of crashing
+    parity(open + "db.close(c); db.close(c); db.query(c, \"SELECT 1\");");
+
+    std::remove(file.c_str());
 }
 
 APX_TEST(vm_parity_control_flow) {

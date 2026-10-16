@@ -18,9 +18,16 @@ namespace server {
 //   returns the partial output plus an auto-refreshing overlay; `throw`
 //   returns a 500 error page. The server itself never dies.
 // - the nearest `config.xml` from the requested file up to the root is merged
-//   over the project config (`.htaccess` style).
+//   over the project config (`.htaccess` style); only a safe subset of keys
+//   may be inherited (see nearestConfig below).
+// - denied paths (config.xml, dotfiles, backups, databases, ...) answer 404
+//   and the resolution is anchored with the on-disk canonical path so a
+//   junction / symlink cannot point outside the served root.
+// - `clientAddress` gates the error detail (`errors detail="local|always|never"`)
+//   and is empty for offline runs, which keeps full diagnostics.
 ServerResponse routeRequest(const std::string& root, const Config& projectConfig,
-                            const HttpRequest& request);
+                            const HttpRequest& request,
+                            const std::string& clientAddress = std::string());
 
 } // namespace server
 } // namespace apex3

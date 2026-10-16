@@ -24,13 +24,17 @@ set(APEX3_CORE_SOURCES
     src/common/Xml.cpp
     src/common/Fs.cpp
     src/common/Sha256.cpp
+    src/common/Hmac.cpp
     src/common/Http.cpp
+    src/common/Db.cpp
     src/common/SqliteConn.cpp
+    src/common/OdbcConn.cpp
     src/config/Config.cpp
     src/template/TemplateScanner.cpp
     src/lexer/Lexer.cpp
     src/parser/Parser.cpp
     src/parser/TemplateParser.cpp
+    src/interp/Session.cpp
     src/interp/Interpreter.cpp
     src/interp/Renderer.cpp
     src/interp/ImportResolver.cpp
@@ -39,6 +43,7 @@ set(APEX3_CORE_SOURCES
     src/vm/Vm.cpp
     src/vm/Stdlib.cpp
     src/server/HttpRequest.cpp
+    src/server/Security.cpp
     src/server/Router.cpp
     src/server/HttpServer.cpp
     src/server/ErrorPage.cpp
@@ -61,7 +66,30 @@ target_include_directories(apex3core PUBLIC
 )
 
 if(WIN32)
-    target_link_libraries(apex3core PUBLIC wininet ws2_32)
+    # odbc32 is the Windows ODBC driver manager (ships with the OS) and gives
+    # Apex3 access to any SQL server that has an ODBC driver installed.
+    target_link_libraries(apex3core PUBLIC wininet ws2_32 odbc32)
+endif()
+
+# Optional native MariaDB/MySQL driver (libmariadb). When the library cannot
+# be found the build keeps going and `db.open("mysql:...")` reports a clear
+# message; the `odbc` driver remains available for the same servers.
+option(APEX3_WITH_MARIADB "Build the native MariaDB/MySQL driver (libmariadb)" ON)
+if(APEX3_WITH_MARIADB)
+    find_path(APEX3_MARIADB_INCLUDE_DIR NAMES mysql.h
+        PATH_SUFFIXES mariadb mysql
+        HINTS "${APEX3_MYSQL_HINT}/include" ENV APEX3_MARIADB_INCLUDE)
+    find_library(APEX3_MARIADB_LIBRARY NAMES libmariadb mariadb
+        HINTS "${APEX3_MYSQL_HINT}/lib" ENV APEX3_MARIADB_LIB)
+    if(APEX3_MARIADB_INCLUDE_DIR AND APEX3_MARIADB_LIBRARY)
+        target_sources(apex3core PRIVATE src/common/MysqlConn.cpp)
+        target_compile_definitions(apex3core PUBLIC APEX3_WITH_MARIADB)
+        target_include_directories(apex3core PUBLIC "${APEX3_MARIADB_INCLUDE_DIR}")
+        target_link_libraries(apex3core PUBLIC "${APEX3_MARIADB_LIBRARY}")
+        message(STATUS "Apex3: MariaDB driver enabled (${APEX3_MARIADB_LIBRARY})")
+    else()
+        message(STATUS "Apex3: libmariadb not found - mysql driver disabled (odbc/sqlite still available)")
+    endif()
 endif()
 
 if(NOT MSVC)

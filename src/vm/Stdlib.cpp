@@ -12,6 +12,7 @@
 
 #include "common/Http.h"
 #include "common/SqliteConn.h"
+#include "interp/Session.h"
 #include "server/ErrorPage.h"
 #include "vm/Vm.h"
 
@@ -80,6 +81,27 @@ SqliteParam sqliteParamOf(Vm& vm, const VmValue& v, const Span& span,
     vm.runtimeError(span, std::string(fname) +
                               "() parameters must be scalar values");
     return SqliteParam::makeNull(); // unreachable (runtimeError is noreturn)
+}
+
+// Converts an Apex3 scalar into a generic Db bind parameter. Same conversion
+// rules as sqliteParamOf (bool -> 1/0, nil -> NULL, non-scalars rejected) so
+// the runtime error stays byte-identical in both engines.
+DbParam dbParamOf(Vm& vm, const VmValue& v, const Span& span,
+                  const char* fname) {
+    switch (v.type) {
+    case VmValue::Type::Nil: return DbParam::makeNull();
+    case VmValue::Type::Bool: return DbParam::makeInt(v.boolean ? 1 : 0);
+    case VmValue::Type::Int: return DbParam::makeInt(v.integer);
+    case VmValue::Type::Float: return DbParam::makeFloat(v.number);
+    case VmValue::Type::Obj:
+        if (v.isObjKind(VmObject::KString)) {
+            return DbParam::makeText(static_cast<StringObj*>(v.obj)->value);
+        }
+        break;
+    }
+    vm.runtimeError(span, std::string(fname) +
+                              "() parameters must be scalar values");
+    return DbParam::makeNull(); // unreachable (runtimeError is noreturn)
 }
 
 // Shared implementation of the http.post/put/delete/request natives. Mirror of
@@ -1300,6 +1322,228 @@ void registerSqliteNamespace(Vm& vm) {
     vm.popRoot();
 }
 
+void registerDbNamespace(Vm& vm) {
+    VmValue ns = vm.makeNamespace("db");
+    vm.pushRoot(&ns);
+
+    vm.addNamespaceField(ns, "drivers", 0, [](Vm& vm, VmValue*, int,
+                                              const Span&) {
+        std::vector<std::string> names = availableDbDrivers();
+        VmValue outValue = VmValue::makeObj(vm.newArray());
+        RootGuard guard(vm, outValue);
+        ArrayObj* out = static_cast<ArrayObj*>(outValue.obj);
+        for (std::size_t i = 0; i < names.size(); ++i) {
+            out->items.push_back(VmValue::makeObj(vm.newString(names[i])));
+        }
+        return outValue;
+    });
+
+    // db.open() | db.open(name) | db.open(dsn [, user [, password]])
+    vm.addNamespaceField(ns, "open", -1, [](Vm& vm, VmValue* args, int argc,
+                                            const Span& span) {
+        std::string error;
+        long long handle = 0;
+        if (argc == 0) {
+            handle = vm.dbOpenNamed(std::string(), error);
+        } else if (argc == 1) {
+            if (!args[0].isObjKind(VmObject::KString)) {
+                vm.runtimeError(span, "db.open() expects a string name or DSN");
+            }
+            const std::string& name =
+                static_cast<StringObj*>(args[0].obj)->value;
+            if (name.find(':') == std::string::npos) {
+                // No driver prefix => a connection declared in config.xml.
+                handle = vm.dbOpenNamed(name, error);
+            } else {
+                DbOptions options;
+                if (!parseDbDsn(name, options, error)) {
+                    vm.runtimeError(span, "db.open() failed: " + error);
+                }
+                handle = vm.dbOpen(options, error);
+            }
+        } else {
+            if (!args[0].isObjKind(VmObject::KString)) {
+                vm.runtimeError(span, "db.open() expects a string name or DSN");
+            }
+            if (!args[1].isObjKind(VmObject::KString)) {
+                vm.runtimeError(span, "db.open() expects a string user");
+            }
+            if (argc > 2 && !args[2].isObjKind(VmObject::KString)) {
+                vm.runtimeError(span, "db.open() expects a string password");
+            }
+            DbOptions options;
+            const std::string& dsn =
+                static_cast<StringObj*>(args[0].obj)->value;
+            if (!parseDbDsn(dsn, options, error)) {
+                vm.runtimeError(span, "db.open() failed: " + error);
+            }
+            options.user = static_cast<StringObj*>(args[1].obj)->value;
+            if (argc > 2) {
+                options.password = static_cast<StringObj*>(args[2].obj)->value;
+            }
+            handle = vm.dbOpen(options, error);
+        }
+        if (handle == 0) vm.runtimeError(span, "db.open() failed: " + error);
+        return VmValue::makeInt(handle);
+    });
+
+    vm.addNamespaceField(ns, "driver", 1, [](Vm& vm, VmValue* args, int,
+                                             const Span& span) {
+        long long handle = argIntHandle(vm, args, 0, "db.driver", span);
+        DbConn* conn = vm.dbConn(handle);
+        if (!conn) vm.runtimeError(span, "db.driver() invalid handle");
+        return VmValue::makeObj(vm.newString(conn->driver()));
+    });
+
+    vm.addNamespaceField(ns, "version", 1, [](Vm& vm, VmValue* args, int,
+                                              const Span& span) {
+        long long handle = argIntHandle(vm, args, 0, "db.version", span);
+        DbConn* conn = vm.dbConn(handle);
+        if (!conn) vm.runtimeError(span, "db.version() invalid handle");
+        return VmValue::makeObj(vm.newString(conn->version()));
+    });
+
+    vm.addNamespaceField(ns, "close", 1, [](Vm& vm, VmValue* args, int,
+                                            const Span& span) {
+        long long handle = argIntHandle(vm, args, 0, "db.close", span);
+        if (!vm.dbClose(handle)) {
+            vm.runtimeError(span, "db.close() invalid handle");
+        }
+        return VmValue::makeNil();
+    });
+
+    vm.addNamespaceField(ns, "exec", -1, [](Vm& vm, VmValue* args, int argc,
+                                            const Span& span) {
+        if (argc < 2 || argc > 3) {
+            vm.runtimeError(span,
+                            "db.exec(db, sql [, params]) has an invalid signature");
+        }
+        long long handle = argIntHandle(vm, args, 0, "db.exec", span);
+        if (!args[1].isObjKind(VmObject::KString)) {
+            vm.runtimeError(span, "db.exec() expects a string SQL");
+        }
+        DbConn* conn = vm.dbConn(handle);
+        if (!conn) vm.runtimeError(span, "db.exec() invalid handle");
+        const std::string& sql = static_cast<StringObj*>(args[1].obj)->value;
+        std::string error;
+        if (argc == 3) {
+            if (!args[2].isObjKind(VmObject::KArray)) {
+                vm.runtimeError(span,
+                                "db.exec() expects an array of parameters");
+            }
+            ArrayObj* values = static_cast<ArrayObj*>(args[2].obj);
+            std::vector<DbParam> params;
+            params.reserve(values->items.size());
+            for (std::size_t i = 0; i < values->items.size(); ++i) {
+                params.push_back(
+                    dbParamOf(vm, values->items[i], span, "db.exec"));
+            }
+            if (!conn->execPrepared(sql, params, &error)) {
+                vm.runtimeError(span, "db.exec() failed: " + error);
+            }
+        } else if (!conn->exec(sql, &error)) {
+            vm.runtimeError(span, "db.exec() failed: " + error);
+        }
+        return VmValue::makeNil();
+    });
+
+    vm.addNamespaceField(ns, "query", -1, [](Vm& vm, VmValue* args, int argc,
+                                             const Span& span) {
+        if (argc < 2 || argc > 3) {
+            vm.runtimeError(span,
+                            "db.query(db, sql [, params]) has an invalid signature");
+        }
+        long long handle = argIntHandle(vm, args, 0, "db.query", span);
+        if (!args[1].isObjKind(VmObject::KString)) {
+            vm.runtimeError(span, "db.query() expects a string SQL");
+        }
+        DbConn* conn = vm.dbConn(handle);
+        if (!conn) vm.runtimeError(span, "db.query() invalid handle");
+        const std::string& sql = static_cast<StringObj*>(args[1].obj)->value;
+        std::vector<DbParam> params;
+        if (argc == 3) {
+            if (!args[2].isObjKind(VmObject::KArray)) {
+                vm.runtimeError(span,
+                                "db.query() expects an array of parameters");
+            }
+            ArrayObj* values = static_cast<ArrayObj*>(args[2].obj);
+            params.reserve(values->items.size());
+            for (std::size_t i = 0; i < values->items.size(); ++i) {
+                params.push_back(
+                    dbParamOf(vm, values->items[i], span, "db.query"));
+            }
+        }
+        DbResult result;
+        std::string error;
+        if (!conn->queryPrepared(sql, params, result, error)) {
+            vm.runtimeError(span, "db.query() failed: " + error);
+        }
+        // Result shape: first row is the column header, the rest are data rows.
+        VmValue outValue = VmValue::makeObj(vm.newArray());
+        RootGuard outGuard(vm, outValue);
+        ArrayObj* out = static_cast<ArrayObj*>(outValue.obj);
+        VmValue headerValue = VmValue::makeObj(vm.newArray());
+        RootGuard headerGuard(vm, headerValue);
+        ArrayObj* headerArr = static_cast<ArrayObj*>(headerValue.obj);
+        for (std::size_t i = 0; i < result.header.size(); ++i) {
+            headerArr->items.push_back(
+                VmValue::makeObj(vm.newString(result.header[i])));
+        }
+        out->items.push_back(headerValue);
+        for (std::size_t r = 0; r < result.rows.size(); ++r) {
+            VmValue rowValue = VmValue::makeObj(vm.newArray());
+            RootGuard rowGuard(vm, rowValue);
+            ArrayObj* rowArr = static_cast<ArrayObj*>(rowValue.obj);
+            for (std::size_t c = 0; c < result.rows[r].values.size(); ++c) {
+                rowArr->items.push_back(
+                    VmValue::makeObj(vm.newString(result.rows[r].values[c])));
+            }
+            out->items.push_back(rowValue);
+        }
+        return outValue;
+    });
+
+    vm.addNamespaceField(ns, "lastId", 1, [](Vm& vm, VmValue* args, int,
+                                             const Span& span) {
+        long long handle = argIntHandle(vm, args, 0, "db.lastId", span);
+        DbConn* conn = vm.dbConn(handle);
+        if (!conn) vm.runtimeError(span, "db.lastId() invalid handle");
+        return VmValue::makeInt(conn->lastInsertId());
+    });
+
+    vm.addNamespaceField(ns, "changes", 1, [](Vm& vm, VmValue* args, int,
+                                              const Span& span) {
+        long long handle = argIntHandle(vm, args, 0, "db.changes", span);
+        DbConn* conn = vm.dbConn(handle);
+        if (!conn) vm.runtimeError(span, "db.changes() invalid handle");
+        return VmValue::makeInt(conn->changes());
+    });
+
+    // Transaction shortcuts: BEGIN / COMMIT / ROLLBACK with engine-identical
+    // error prefixes (e.g. "db.begin() failed: ...").
+    auto addTx = [&vm](VmValue& nsValue, const char* name, const char* sql) {
+        std::string fname = std::string("db.") + name;
+        vm.addNamespaceField(nsValue, name, 1,
+                             [fname, sql](Vm& vm, VmValue* args, int,
+                                          const Span& span) {
+            long long handle = argIntHandle(vm, args, 0, fname.c_str(), span);
+            DbConn* conn = vm.dbConn(handle);
+            if (!conn) vm.runtimeError(span, fname + "() invalid handle");
+            std::string error;
+            if (!conn->exec(sql, &error)) {
+                vm.runtimeError(span, fname + "() failed: " + error);
+            }
+            return VmValue::makeNil();
+        });
+    };
+    addTx(ns, "begin", "BEGIN");
+    addTx(ns, "commit", "COMMIT");
+    addTx(ns, "rollback", "ROLLBACK");
+
+    vm.defineGlobal("db", ns);
+    vm.popRoot();
+}
+
 void registerApex3Namespace(Vm& vm) {
     VmValue ns = vm.makeNamespace("Apex3");
     vm.pushRoot(&ns);
@@ -1356,6 +1600,7 @@ void registerStdlib(Vm& vm) {
     registerJsonNamespace(vm);
     registerHttpNamespace(vm);
     registerSqliteNamespace(vm);
+    registerDbNamespace(vm);
     registerApex3Namespace(vm);
 }
 

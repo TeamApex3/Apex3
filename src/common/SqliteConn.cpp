@@ -36,7 +36,7 @@ bool hasTrailingSql(const char* tail) {
 
 // Binds params positionally to ?/named placeholders; a count mismatch is an
 // error so a missing value can never bind as NULL by accident.
-bool bindParams(sqlite3_stmt* stmt, const std::vector<SqliteParam>& params,
+bool bindParams(sqlite3_stmt* stmt, const std::vector<DbParam>& params,
                 std::string& errorOut) {
     int count = sqlite3_bind_parameter_count(stmt);
     if (static_cast<int>(params.size()) != count) {
@@ -46,19 +46,19 @@ bool bindParams(sqlite3_stmt* stmt, const std::vector<SqliteParam>& params,
     }
     for (int i = 0; i < count; ++i) {
         int idx = i + 1;
-        const SqliteParam& p = params[static_cast<std::size_t>(i)];
+        const DbParam& p = params[static_cast<std::size_t>(i)];
         int rc = SQLITE_OK;
         switch (p.kind) {
-        case SqliteParam::Null:
+        case DbParam::Null:
             rc = sqlite3_bind_null(stmt, idx);
             break;
-        case SqliteParam::Int:
+        case DbParam::Int:
             rc = sqlite3_bind_int64(stmt, idx, p.i);
             break;
-        case SqliteParam::Float:
+        case DbParam::Float:
             rc = sqlite3_bind_double(stmt, idx, p.d);
             break;
-        case SqliteParam::Text:
+        case DbParam::Text:
             rc = sqlite3_bind_text(stmt, idx, p.t.c_str(),
                                    static_cast<int>(p.t.size()),
                                    SQLITE_TRANSIENT);
@@ -82,6 +82,11 @@ SqliteConn::SqliteConn(const std::string& path) : db_(nullptr) {
 
 SqliteConn::~SqliteConn() {
     close();
+}
+
+bool SqliteConn::open(const DbOptions& options, std::string* errorOut) {
+    return open(options.path.empty() ? std::string(":memory:") : options.path,
+                errorOut);
 }
 
 bool SqliteConn::open(const std::string& path, std::string* errorOut) {
@@ -110,7 +115,7 @@ bool SqliteConn::isOpen() const {
     return db_ != nullptr;
 }
 
-bool SqliteConn::exec(const std::string& sql, std::string* errorOut) const {
+bool SqliteConn::exec(const std::string& sql, std::string* errorOut) {
     if (!db_) {
         if (errorOut) *errorOut = "connection closed";
         return false;
@@ -126,7 +131,7 @@ bool SqliteConn::exec(const std::string& sql, std::string* errorOut) const {
     return rc == SQLITE_OK;
 }
 
-std::vector<std::string> SqliteConn::queryHeader(const std::string& sql, std::string& errorOut) const {
+std::vector<std::string> SqliteConn::queryHeader(const std::string& sql, std::string& errorOut) {
     std::vector<std::string> header;
     errorOut.clear();
     if (!db_) {
@@ -147,7 +152,7 @@ std::vector<std::string> SqliteConn::queryHeader(const std::string& sql, std::st
     return header;
 }
 
-std::vector<SqliteConn::Row> SqliteConn::queryRows(const std::string& sql, std::string& errorOut) const {
+std::vector<SqliteConn::Row> SqliteConn::queryRows(const std::string& sql, std::string& errorOut) {
     std::vector<Row> rows;
     errorOut.clear();
     if (!db_) {
@@ -175,9 +180,9 @@ std::vector<SqliteConn::Row> SqliteConn::queryRows(const std::string& sql, std::
 }
 
 bool SqliteConn::prepareBound(const std::string& sql,
-                              const std::vector<SqliteParam>& params,
+                              const std::vector<DbParam>& params,
                               sqlite3_stmt** stmtOut,
-                              std::string& errorOut) const {
+                              std::string& errorOut) {
     *stmtOut = nullptr;
     if (!db_) {
         errorOut = "connection closed";
@@ -212,8 +217,8 @@ bool SqliteConn::prepareBound(const std::string& sql,
 }
 
 bool SqliteConn::execPrepared(const std::string& sql,
-                              const std::vector<SqliteParam>& params,
-                              std::string* errorOut) const {
+                              const std::vector<DbParam>& params,
+                              std::string* errorOut) {
     if (!db_) {
         if (errorOut) *errorOut = "connection closed";
         return false;
@@ -236,8 +241,8 @@ bool SqliteConn::execPrepared(const std::string& sql,
 }
 
 bool SqliteConn::queryPrepared(const std::string& sql,
-                               const std::vector<SqliteParam>& params,
-                               QueryResult& out, std::string& errorOut) const {
+                               const std::vector<DbParam>& params,
+                               DbResult& out, std::string& errorOut) {
     out.header.clear();
     out.rows.clear();
     errorOut.clear();
@@ -255,7 +260,7 @@ bool SqliteConn::queryPrepared(const std::string& sql,
     }
     int rc;
     while ((rc = sqlite3_step(stmt)) == SQLITE_ROW) {
-        Row r;
+        DbRow r;
         r.values.resize(static_cast<std::size_t>(cols));
         for (int i = 0; i < cols; ++i) {
             const char* text =
@@ -280,6 +285,10 @@ long long SqliteConn::changes() const {
 }
 
 std::string SqliteConn::getVersion() const {
+    return sqlite3_libversion();
+}
+
+std::string SqliteConn::version() const {
     return sqlite3_libversion();
 }
 

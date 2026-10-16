@@ -6,10 +6,12 @@
 
 #include "common/Fs.h"
 #include "common/Http.h"
+#include "common/Sha256.h"
 #include "common/Source.h"
 #include "interp/ImportResolver.h"
 #include "interp/Renderer.h"
 #include "server/ErrorPage.h"
+#include "server/Security.h"
 #include "template/TemplateScanner.h"
 
 namespace apex3 {
@@ -26,15 +28,21 @@ std::string contentTypeFor(const std::string& path) {
         return "text/html; charset=utf-8";
     }
     if (ext == ".css") return "text/css; charset=utf-8";
-    if (ext == ".js") return "application/javascript; charset=utf-8";
-    if (ext == ".json") return "application/json; charset=utf-8";
-    if (ext == ".xml") return "application/xml; charset=utf-8";
-    if (ext == ".txt") return "text/plain; charset=utf-8";
+    if (ext == ".js" || ext == ".mjs") return "application/javascript; charset=utf-8";
+    if (ext == ".json" || ext == ".map") return "application/json; charset=utf-8";
+    if (ext == ".xml" || ext == ".xsl") return "application/xml; charset=utf-8";
+    if (ext == ".txt" || ext == ".md") return "text/plain; charset=utf-8";
+    if (ext == ".pdf") return "application/pdf";
+    if (ext == ".wasm") return "application/wasm";
     if (ext == ".png") return "image/png";
     if (ext == ".jpg" || ext == ".jpeg") return "image/jpeg";
     if (ext == ".gif") return "image/gif";
+    if (ext == ".webp") return "image/webp";
     if (ext == ".svg") return "image/svg+xml";
     if (ext == ".ico") return "image/x-icon";
+    if (ext == ".woff") return "font/woff";
+    if (ext == ".woff2") return "font/woff2";
+    if (ext == ".mp4") return "video/mp4";
     return "application/octet-stream";
 }
 
@@ -57,9 +65,23 @@ ErrorPageInput basePage(int status, const std::string& kind,
     return in;
 }
 
+// `errors detail`:
+//   always => every client sees file/line/source
+//   local  => only loopback (or an unknown/offline client) does
+//   never  => nobody does
+bool showErrorDetail(const Config& config, const std::string& clientAddress) {
+    if (config.errors.detail == "always") return true;
+    if (config.errors.detail == "never") return false;
+    return fs::isLoopbackAddress(clientAddress);
+}
+
 // Walks from the requested file's directory up to the root and merges the
-// nearest config.xml over the project config (`.htaccess` style). Only
-// `<errors>` and `<packages>` overrides from the sub-config are honoured.
+// nearest config.xml over the project config (`.htaccess` style). Only a
+// whitelist of keys may be inherited: errors / vm / extensions and the
+// security header settings. Anything that can change the listening socket,
+// read credentials or weaken the server (`<server>`, `<database>`,
+// `<session>`, `<log>`, `<packages>`, deny patterns) stays root-only, so a
+// config.xml dropped into the web root is inert.
 Config nearestConfig(const std::string& root, const Config& projectConfig,
                      const std::string& startDir) {
     Config config = projectConfig;
@@ -69,11 +91,20 @@ Config nearestConfig(const std::string& root, const Config& projectConfig,
     for (;;) {
         std::string candidate = fs::join(dir, "config.xml");
         if (fs::isFile(candidate)) {
-            Config sub;
-            sub = projectConfig; // base values first
+            Config sub = projectConfig; // base values first
             std::string error;
             if (sub.loadFile(candidate, error)) {
-                config = sub;
+                // --- whitelisted inheritance -------------------------------
+                config.errors = sub.errors;
+                config.vm = sub.vm;
+                config.extensions = sub.extensions;
+                config.security.nosniff = sub.security.nosniff;
+                config.security.frameOptions = sub.security.frameOptions;
+                config.security.referrerPolicy = sub.security.referrerPolicy;
+                config.security.contentSecurityPolicy =
+                    sub.security.contentSecurityPolicy;
+                config.security.hsts = sub.security.hsts;
+                // rate limiting stays global (root config only)
             }
             break;
         }
@@ -90,11 +121,66 @@ bool hasServerExtension(const Config& config, const std::string& path) {
     return config.isApex3File(path);
 }
 
+std::string lowerCopy(const std::string& value) {
+    std::string out = value;
+    for (std::size_t i = 0; i < out.size(); ++i) {
+        if (out[i] >= 'A' && out[i] <= 'Z') out[i] = static_cast<char>(out[i] + 32);
+    }
+    return out;
+}
+
+bool hasHeader(const ServerResponse& response, const std::string& name) {
+    std::string wanted = lowerCopy(name);
+    for (std::size_t i = 0; i < response.headers.size(); ++i) {
+        if (lowerCopy(response.headers[i].first) == wanted) return true;
+    }
+    return false;
+}
+
+void setHeader(ServerResponse& response, const std::string& name,
+               const std::string& value) {
+    std::string wanted = lowerCopy(name);
+    for (std::size_t i = 0; i < response.headers.size(); ++i) {
+        if (lowerCopy(response.headers[i].first) == wanted) {
+            response.headers[i].second = value;
+            return;
+        }
+    }
+    response.headers.push_back(std::make_pair(name, value));
+}
+
+// Content-hash ETag + conditional GET. Only applied to cache-safe responses:
+// successful pages without a Set-Cookie (a personalized page must never be
+// replayed from the browser cache) and static files.
+void applyEtagAndCaching(ServerResponse& response, const HttpRequest& request) {
+    if (response.status != 200) return;
+    if (hasHeader(response, "Set-Cookie")) {
+        setHeader(response, "Cache-Control", "private, no-store");
+        return;
+    }
+    if (request.method != "GET" && request.method != "HEAD") return;
+
+    std::string digest = sha256Hex(response.body);
+    if (digest.empty()) return; // hashing failed: no ETag
+    std::string etag = "\"" + digest.substr(0, 32) + "\"";
+    setHeader(response, "ETag", etag);
+
+    std::string ifNoneMatch = request.header("If-None-Match");
+    if (!ifNoneMatch.empty() &&
+        (ifNoneMatch == etag || ifNoneMatch == "*")) {
+        response.status = 304;
+        response.body.clear();
+        response.head = true;
+    }
+}
+
 } // namespace
 
 ServerResponse routeRequest(const std::string& root, const Config& projectConfig,
-                            const HttpRequest& request) {
+                            const HttpRequest& request,
+                            const std::string& clientAddress) {
     bool head = request.method == "HEAD";
+    bool detail = showErrorDetail(projectConfig, clientAddress);
 
     if (request.method != "GET" && request.method != "HEAD" &&
         request.method != "POST") {
@@ -103,6 +189,7 @@ ServerResponse routeRequest(const std::string& root, const Config& projectConfig
                      "This route supports GET/HEAD/POST only."),
             head);
         response.headers.push_back(std::make_pair("Allow", "GET, HEAD, POST"));
+        applyResponseHeaders(response, projectConfig);
         return response;
     }
 
@@ -110,11 +197,16 @@ ServerResponse routeRequest(const std::string& root, const Config& projectConfig
     // under the served root.
     std::string path = request.path;
     if (path.find("\\") != std::string::npos) {
-        return htmlPage(basePage(403, "Forbidden", "Invalid path."), head);
+        ServerResponse response =
+            htmlPage(basePage(403, "Forbidden", "Invalid path."), head);
+        applyResponseHeaders(response, projectConfig);
+        return response;
     }
     if (path.find("..") != std::string::npos) {
-        return htmlPage(
+        ServerResponse response = htmlPage(
             basePage(403, "Forbidden", "Path traversal is blocked."), head);
+        applyResponseHeaders(response, projectConfig);
+        return response;
     }
     if (path.empty() || path[0] != '/') path = "/" + path;
 
@@ -123,7 +215,18 @@ ServerResponse routeRequest(const std::string& root, const Config& projectConfig
         if (rel[i] == '\\') rel[i] = '/';
     }
 
+    // Never served: config.xml (credentials!), dotfiles, backups, databases,
+    // logs, keys, the package store... Answer 404 so the file's existence is
+    // not confirmed.
+    if (isDeniedPath(projectConfig, rel)) {
+        ServerResponse response =
+            htmlPage(basePage(404, "Not Found", "Not found: " + path), head);
+        applyResponseHeaders(response, projectConfig);
+        return response;
+    }
+
     std::string rootAbs = fs::toForwardSlashes(fs::absolute(root));
+    std::string rootCanonical = fs::toForwardSlashes(fs::canonical(root));
 
     std::string filePath = rel.empty() ? root : fs::join(root, rel);
 
@@ -137,13 +240,26 @@ ServerResponse routeRequest(const std::string& root, const Config& projectConfig
     }
 
     std::string fileAbs = fs::toForwardSlashes(fs::absolute(filePath));
-    if (fileAbs != rootAbs && fileAbs.find(rootAbs + "/") != 0) {
-        return htmlPage(
+    std::string fileCanonical = fs::toForwardSlashes(fs::canonical(filePath));
+    // Both the logical and the on-disk (junction/symlink resolved) location
+    // must stay inside the root.
+    bool insideRoot =
+        fileAbs == rootAbs || fileAbs.find(rootAbs + "/") == 0;
+    bool insideCanonical =
+        fileCanonical == rootCanonical ||
+        fileCanonical.find(rootCanonical + "/") == 0;
+    if (!insideRoot || !insideCanonical) {
+        ServerResponse response = htmlPage(
             basePage(403, "Forbidden", "Path traversal is blocked."), head);
+        applyResponseHeaders(response, projectConfig);
+        return response;
     }
 
     if (!fs::isFile(filePath)) {
-        return htmlPage(basePage(404, "Not Found", "Not found: " + path), head);
+        ServerResponse response =
+            htmlPage(basePage(404, "Not Found", "Not found: " + path), head);
+        applyResponseHeaders(response, projectConfig);
+        return response;
     }
 
     if (!hasServerExtension(projectConfig, filePath)) {
@@ -154,10 +270,14 @@ ServerResponse routeRequest(const std::string& root, const Config& projectConfig
             std::make_pair("Content-Type", contentTypeFor(filePath)));
         std::string bytes;
         if (!fs::readFileBytes(filePath, bytes)) {
-            return htmlPage(
-                basePage(404, "Not Found", "File could not be read."), head);
+            ServerResponse failure =
+                htmlPage(basePage(404, "Not Found", "File could not be read."), head);
+            applyResponseHeaders(failure, projectConfig);
+            return failure;
         }
         response.body = bytes;
+        applyResponseHeaders(response, projectConfig);
+        applyEtagAndCaching(response, request);
         return response;
     }
 
@@ -166,8 +286,10 @@ ServerResponse routeRequest(const std::string& root, const Config& projectConfig
 
     std::string text;
     if (!fs::readFileBytes(filePath, text)) {
-        return htmlPage(
-            basePage(404, "Not Found", "File could not be read."), head);
+        ServerResponse response =
+            htmlPage(basePage(404, "Not Found", "File could not be read."), head);
+        applyResponseHeaders(response, projectConfig);
+        return response;
     }
 
     Source source(filePath, text);
@@ -185,7 +307,8 @@ ServerResponse routeRequest(const std::string& root, const Config& projectConfig
     std::ostringstream rendered;
     Renderer renderer(source, diagnostics, rendered,
                       makeImportResolver(config, filePath), &requestData,
-                      config.vm.enabled ? Engine::Bytecode : Engine::Tree);
+                      config.vm.enabled ? Engine::Bytecode : Engine::Tree,
+                      &config);
     renderer.render(segments);
 
     ServerResponse response;
@@ -209,20 +332,30 @@ ServerResponse routeRequest(const std::string& root, const Config& projectConfig
         in.status = 500;
         in.kind = "Runtime Error";
         const std::vector<ReportedDiagnostic>& items = diagnostics.items();
-        if (!items.empty()) {
+        if (detail && !items.empty()) {
             in.message = items[0].message;
             in.file = items[0].path;
             in.line = items[0].position.line;
             in.column = items[0].position.column;
             in.lineText = items[0].lineText;
+        } else {
+            in.kind = "Internal Server Error";
+            in.message =
+                "The server could not process this request. The details were "
+                "logged for the operator.";
         }
         in.engine = config.vm.enabled ? "bytecode VM" : "tree";
         in.request = request.method + " " + request.path;
         in.errorCount = diagnostics.errorCount();
-        in.autoRefresh = config.errors.mode == "report" && config.errors.overlay;
-        return htmlPage(in, head);
+        in.autoRefresh =
+            detail && config.errors.mode == "report" && config.errors.overlay;
+        ServerResponse failure = htmlPage(in, head);
+        applyResponseHeaders(failure, projectConfig);
+        return failure;
     }
     response.body = rendered.str();
+    applyResponseHeaders(response, projectConfig);
+    applyEtagAndCaching(response, request);
     return response;
 }
 

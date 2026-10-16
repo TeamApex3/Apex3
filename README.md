@@ -29,11 +29,20 @@ ham kaynak istemciye asla gönderilmez.
   stdlib; `--tree` ile ağaç yürütmeci (`<vm enabled>`)
 - **Faz 7 — Canlı Hata Sayfası + Info():** ✅ İngilizce hata mesajları,
   tam ekran hata/bilgi sayfası, `Apex3.Info()` (iki motorda parite)
+- **Faz 8–10 — Stdlib paritesi, try/catch, auto-escape:** ✅
+- **Faz 11–12 — `sqlite` namespace + parametreli sorgular:** ✅
+- **Faz 13 — `http.post/put/delete` + `http.request`:** ✅
+- **Faz 14 — Güvenlik katmanı + sunucu sertliği:** ✅ red listesi (404),
+  host allowlist, sertlik başlıkları, rate limit (429), gzip + ETag/304,
+  erişim logu, `errors detail`, kimlik anahtarı, `apex3 audit`
+- **Faz 15 — `db` namespace + imzalı session:** ✅ sqlite/odbc/mysql
+  (PDO benzeri), HMAC-SHA256 imzalı cookie
 
-135 birim testi; motor paritesi (VM ≡ ağaç) dahil.
+**204 birim testi, 0 hata** (win32 + win64 derlemelerinde); motor paritesi
+(VM ≡ ağaç) dahil.
 
 Ayrıntılar: [docs/roadmap.md](docs/roadmap.md), [docs/language.md](docs/language.md),
-[docs/packages.md](docs/packages.md).
+[docs/database.md](docs/database.md), [docs/packages.md](docs/packages.md).
 
 ## Gereksinimler
 
@@ -64,6 +73,17 @@ cmake --build build
 Gerekli MSYS2 paketleri: `mingw-w64-ucrt-x86_64-{gcc,cmake,ninja}`,
 `mingw-w64-i686-gcc`.
 
+> **İki MSYS2 ortamı birlikteyken** win32 derlemesi için
+> `mingw32\bin`'in `ucrt64\bin`'den **önce** PATH'te olması gerekir: aksi
+> halde 32-bit `cc1plus.exe`, 64-bit `libstdc++-6.dll`'i yükler ve hiçbir
+> hata mesajı olmadan `1` ile çıkar (`STATUS_INVALID_IMAGE_FORMAT`,
+> `0xC000007B`).
+>
+> ```powershell
+> $env:PATH = "D:\PROJELER\tools\msys64\mingw32\bin;" + $env:PATH
+> cmake --build build
+> ```
+
 MinGW derlemelerinde CMake, runtime DLL'lerini (`libstdc++`, `libgcc`) çıkış
 dizinine otomatik kopyalar — binary, PATH'te eski/uyumsuz bir `libstdc++-6.dll`
 bulunsa bile gölgeden etkilenmez.
@@ -93,6 +113,7 @@ Canlı çalışma zamanı bilgisi (`serve` sırasında veya `run` ile):
 Hatalar tam ekran bir sayfada gösterilir (kaynak satır + imleç + Reload);
 `report` modunda 2sn'de bir otomatik yenilenir.
 
+```powershell
 build\bin\apex3.exe -i .\demo.apackage     # yerel kur
 build\bin\apex3.exe -i demo                # kayit defterinden kur
 build\bin\apex3.exe -ls                    # kurulu paketler
@@ -101,6 +122,39 @@ build\bin\apex3.exe pack proje.apackage    # paketle
 ```
 
 Paket düzeni ve format: [docs/packages.md](docs/packages.md).
+
+### Veritabanı + oturum
+
+```powershell
+build\bin\apex3.exe audit      # güvenlik denetimi (0 temiz / 1 uyarı / 2 kritik)
+```
+
+```apex3
+<apex3>
+    let conn = db.open();                                  // config.xml bağlantısı
+    // let conn = db.open("mysql:host=127.0.0.1;dbname=app", "root", "pw");
+    db.exec(conn, "INSERT INTO post (title) VALUES (?)", [request.query.title]);
+    let rows = db.query(conn, "SELECT id, title FROM post");
+    setSession("lastView", str(now()));                    // imzalı oturum
+</apex3>
+```
+
+Ayrıntılar: [docs/database.md](docs/database.md) (sqlite/odbc/mysql DSN'leri,
+sır yönetimi), [docs/language.md](docs/language.md) §9.1 (imzalı cookie).
+
+### Güvenlik (varsayılan açık)
+
+- `config.xml`, `.env*`, `*.sql`, `*.db`, `*.log`, `*.key`, `.git` ve
+  yedekler **asla** servis edilmez (404); yolda `..` varsa 403
+- `Host:` başlığı allowlist'i (DNS-rebinding); `X-Content-Type-Options`,
+  `X-Frame-Options`, `Referrer-Policy` her yanıta eklenir
+- IP başına 300 istek/60sn → `429 + Retry-After`
+- gzip + `ETag`/`304` (kişiselleştirilmiş yanıt cache'lenmez)
+- `<server identity="off"/>` ile `Server`/`X-Powered-By`/konsol betiği
+  tamamen kapatılır (varsayılan: açık — sunucu kendini tanıtır)
+- `<errors detail="local"/>` ile kaynak detayı yalnızca loopback'e
+- `<session secret-env="APEX3_SESSION_SECRET"/>` → HMAC-SHA256 imzalı cookie
+- `<log file="access.log"/>` → erişim logu (log dosyası kendisi red listesinde)
 
 ## Kurulum
 
@@ -148,19 +202,19 @@ ctest --test-dir build --output-on-failure
 ## Proje Yapısı
 
 ```
-src/common/     Kaynak, diagnostik, XML, Fs (Win32), Sha256, Http (WinINet)
+src/common/     Kaynak, diagnostik, XML, Fs (Win32), Sha256, Hmac, Db, Http (WinINet)
 src/config/     config.xml yapılandırması
 src/template/   HTML <-> <apex3> şablon tarayıcı
 src/lexer/      Kod tokenizer (Token, Lexer)
 src/ast/        Soyut sözdizimi ağacı düğümleri
 src/parser/     Özyinelemeli iniş parser + şablon->program
-src/interp/     Tree-walking interpreter + Renderer (canlı runtime)
+src/interp/     Tree-walking interpreter + Renderer + Session (canlı runtime)
 src/vm/         Bytecode derleyici, yığın VM, GC, stdlib (varsayılan motor)
-src/server/     HTTP sunucusu (WinSock), router, istek/yanıt
+src/server/     HTTP sunucusu (WinSock), router, Security (red listesi/rate limit)
 src/packages/   Paket yöneticisi (manifest, registry, lock, arşiv, manager)
 src/runtime/    Public C ABI (include/apex3/apex3.h)
 third_party/miniz/   Gömülü ZIP
 tests/unit/     Birim testleri
-docs/           Şartname, yol haritası, paketler
+docs/           Yol haritası, dil, veritabanı, paketler
 examples/       Örnek .apex3 dosyaları
 ```

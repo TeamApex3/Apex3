@@ -12,7 +12,9 @@
 
 #include "common/Diagnostics.h"
 #include "common/Source.h"
+#include "common/Db.h"
 #include "common/SqliteConn.h"
+#include "config/Config.h"
 #include "interp/Value.h"
 
 namespace apex3 {
@@ -52,7 +54,8 @@ class Interpreter {
 public:
     Interpreter(const Source& source, Diagnostics& diagnostics, std::ostream& out,
                 const ImportResolver& importResolver = ImportResolver(),
-                const RequestData* request = NULL);
+                const RequestData* request = NULL,
+                const Config* config = NULL);
 
     bool executeStatement(const Stmt* stmt);
     bool evaluateToOutput(const Expr* expr);
@@ -88,6 +91,21 @@ public:
     SqliteConn* sqliteConn(long long handle);
     bool sqliteClose(long long handle);
 
+    // PDO-style `db` registry: one list of DbConn handles shared with the
+    // sqlite namespace above (identical ids in both engines).
+    long long dbOpen(const DbOptions& options, std::string& errorOut);
+    // Opens a connection defined in config.xml (<database><connection/>);
+    // `name` empty => the default connection.
+    long long dbOpenNamed(const std::string& name, std::string& errorOut);
+    DbConn* dbConn(long long handle);
+    bool dbClose(long long handle);
+
+    // Session configuration used by the Renderer when it flushes the cookie.
+    const SessionSettings& sessionSettings() const { return sessionSettings_; }
+    const std::string& sessionSecret() const { return sessionSecret_; }
+    // Effective configuration (project config, or defaults when none).
+    const Config& config() const { return config_; }
+
 private:
     void execute(const Stmt* stmt);
     void executeBlock(const std::vector<StmtPtr>& body, std::shared_ptr<Env> env);
@@ -115,6 +133,7 @@ private:
     void installJsonNamespace();
     void installHttpNamespace();
     void installSqliteNamespace();
+    void installDbNamespace();
     void emitValue(const Value& value);
 
     const Source& source_;
@@ -132,7 +151,13 @@ private:
     int responseStatus_ = 200;
     std::vector<std::pair<std::string, std::string> > responseHeaders_;
     std::shared_ptr<Class> requestClass_;
-    std::vector<std::shared_ptr<SqliteConn> > sqliteConnections_;
+
+    // Configuration handed over by the server / CLI (`apex3 run`). Never NULL
+    // internally: defaults are installed when the caller has none.
+    Config config_;
+    SessionSettings sessionSettings_;
+    std::string sessionSecret_;
+    std::vector<std::shared_ptr<DbConn> > dbConnections_;
 };
 
 } // namespace apex3

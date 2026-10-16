@@ -181,8 +181,132 @@
   (REST için) Faz 15 kapsamı
 - 145 test, 0 hata
 
+## Faz 14 — Güvenlik Katmanı + Sunucu Sertliği  ✅
+
+`config.xml` web kökünde açıkta servis ediliyordu; şimdi runtime varsayılan
+olarak savunmaya geçti.
+
+- **Red listesi** (`server/Security.{h,cpp}` → `isDeniedPath`): `config.xml`
+  (sırları tutar), `.env*`, gizli dizinler (`.git`, `.svn`, `.htaccess`),
+  `*.sql *.db *.sqlite* *.log *.lock *.key *.pem *.bak *.old *~` yedekleri ve
+  `apex3_packages/` mağazası — hepsi **404** ile cevaplanır (varlığın kendisi
+  bile doğrulanmaz). Proje `<security deny="*.inc, private/*"/>` ile genişletebilir,
+  `hidden="false"` gizli-dosya kuralını kaldırmayı seçebilir
+  (`config.xml` kuralı yine de kalır). İstek yolu içinde `..` veya `%2e%2e`
+  varsa 403. Reddedilen yollar **404**, traversal **403** (ayrım kasıtlı:
+  traversal ihlalidir, eksik dosya değildir).
+- **Yerel dizin yapılandırması**: `Router::nearestConfig` ile `.htaccess`
+  mantığı — en yakın üst dizindeki `config.xml` yalnızca **whitelist**
+  alanları (`<errors>`, `<vm>`, extensions, güvenlik başlıkları) alt dizinlere
+  uygulanır. `<server> <database> <session> <log> <packages>` gibi kök
+  ayarları alt dizinden miras alınamaz.
+- **Host başlığı allowlist** (DNS-rebinding koruması): `localhost`, `127.0.0.1`,
+  `[::1]`, `*.localhost` ve `server.host` her zaman kabul edilir; proje
+  `<security hosts="shop.example.com, 10.0.0.5"/>` ile liste tanımlayabilir,
+  `hosts="*"` ile kapatabilir. Yetkisiz `Host:` → **403**.
+- **Sertlik başlıkları** her yanıta: `X-Content-Type-Options: nosniff`,
+  `X-Frame-Options` (varsayılan `SAMEORIGIN`), `Referrer-Policy:
+  strict-origin-when-cross-origin`; isteğe bağlı `Content-Security-Policy`
+  ve `Strict-Transport-Security` (`<security><headers .../></security>`).
+  Başlık değerleri CRLF/NUL'dan arındırılır (`sanitizeHeaderValue`) —
+  yanıt başlığı enjeksiyonu mümkün değil.
+- **Rate limiting**: IP başına varsayılan 300 istek / 60sn, aşım sonrası 15sn
+  ban (`<security rate window ban/>`, `rate="0"` ile kapatılır). Aşım → **429**
+  + `Retry-After`; red listesine takılan istekler `404` sayılır (limit
+  hesabı sızıntı aracı olmasın), traversal `403` sayılır.
+- **Kimlik görünürlüğü (varsayılan AÇIK)**: `Server: Apex3 <sürüm>`,
+  `X-Powered-By: Apex3 <sürüm>` başlıkları ve HTML'e enjekte edilen
+  `window.Apex3` konsol betiği — birisi merak edip bakarsa "bu ne sunucu/dil"
+  görsün. `<server identity="off"/>` ile tamamen kapatılır (başlıklar
+  script'in kurduğu `Server` başlığını da siler). Daha önce konsol betiği
+  her yanıta gizlice ekleniyordu; artık bu da anahtarlı.
+- **gzip + ETag/304**: miniz `mz_deflateInit2(-15)` ham deflate + elle
+  sarılan gzip konteyneri (CRC32 + ISIZE kuyruğu doğrulanır); yalnızca
+  sıkıştırılabilir türler (`text/*`, `application/json`, JS, SVG...),
+  `Accept-Encoding: gzip` varsa ve `gzip;q=0` ile vazgeçilmemişse;
+  `Vary: Accept-Encoding` eklenir. ETag yalnızca **200 + Set-Cookie'siz**
+  yanıtlarda üretilir; `If-None-Match` eşleşmesi **304** verir. Kişiselleştirilmiş
+  yanıtta `Cache-Control: private, no-store`.
+- **Erişim logu**: `<log file="access.log" format="common|combined"/>` —
+  `file` yazmak loglamayı otomatik açar (`enabled="false"` geri alır);
+  log dosyası otomatik olarak red listesine girer.
+- **`errors detail="local|always|never"`**: kaynak/konum detayı yalnızca
+  loopback (veya `always`) istemcilere gösterilir; uzak istemci "Internal
+  Server Error" alır, dosya adı/satır sızmaz. `routeRequest` bilinmeyen
+  istemci adresini local sayar (CLI/offline davranış değişmedi).
+- **`apex3 audit`**: yapılandırmayı + servis edilen ağacı tarar (config
+  kökte mi, hassas dosya var mı, `0.0.0.0` dinleme, session secret yok,
+  plaintext DB şifresi, rate limit kapalı, `detail="always"`, identity durumu,
+  bu derleme için mevcut sürücüler...). Çıkış kodu: `0` temiz, `1` uyarı,
+  `2` kritik (CI için).
+- `docs/database.md` + `docs/language.md` §5/§9 güncellendi.
+
+**Test:** `test_server.cpp` (red listesi, globMatch, başlık CRLF, sertlik
+başlıkları, rate limiter, host allowlist, ETag/304, gzip roundtrip + CRC,
+identity on/off uçtan uca, `detail` geçişi), `test_config.cpp` (yeni bölümler).
+- 204 test, 0 hata (win32 + win64)
+
+## Faz 15 — `db` Namespace (PDO Benzeri) + İmzalı Session  ✅
+
+- **`common/Db.{h,cpp}`**: soyut `DbConn` arayüzü (`open/close/exec/query/
+  execPrepared/queryPrepared/lastInsertId/changes/version/isOpen/driver`),
+  `DbParam`/`DbRow`/`DbResult` taşıyıcıları ve `createDbConn(driver, error)`
+  fabrikası. Üç sürücü:
+  - `sqlite` — mevcut gömülü SQLite (`SqliteConn` artık `DbConn`'e miras,
+    `sqlite.*` namespace'i aynı implementasyonu kullanır)
+  - `odbc` — Windows `odbc32.dll` (sürücü yöneticisi hazır) → **herhangi bir
+    SQL sunucusuna** ODBC sürücüsü üzerinden bağlanır; metin parametreleri
+    `SQL_C_CHAR`/`SQL_VARCHAR` ile bağlanır
+  - `mysql`/`mariadb` — libmariadb (opsiyonel, `APEX3_WITH_MARIADB`; bulunamazsa
+    derleme kırılmaz, sadece "mysql not available" hatası verir)
+  - `lastInsertId()` ODBC'de taşınabilir değil → `0`; MySQL/SQLite gerçek değer
+    döner.
+- **DSN ayrıştırma** (`parseDbDsn`): `sqlite:./data/app.db`, `mysql:host=...;
+  port=...; dbname=...; charset=...; connect_timeout=...`,
+  `odbc:Driver={...};Server=...;` (ham bırakılır), `oledb:...`; `:` içermeyen
+  tek argüman **connection adıdır** (config'teki `<connection name=.../>`).
+- **`<database>` config**: `<database default="app">` içinde
+  `<connection name driver host port dbname user password[-env|-file]
+  charset timeout path dsn/>`; driver yazılmazsa `path`'ten çıkarılır.
+  Sırlar için `password-env="VAR"` ve `password-file="yol"` (ilk satır);
+  plaintext `password` kabul edilir ama `hasPasswordText` işaretlenir ve
+  `apex3 audit` uyarır.
+- **API (iki motorda bayt-paritesi)**: `db.open([ad|dsn [, kullanıcı [, şifre]]])`,
+  `db.drivers()`, `db.driver(h)`, `db.version(h)`, `db.exec(h, sql [, params])`,
+  `db.query(h, sql [, params])` → `[başlık_dizisi, satır_dizisi, ...]`,
+  `db.close(h)`, `db.lastId(h)`, `db.changes(h)`,
+  `db.begin(h)`/`db.commit(h)`/`db.rollback(h)`.
+  `?` placeholder'ları `params` dizisiyle bağlanır (sql enjeksiyonuna karşı);
+  parametreli SQL **tek statement** olmalıdır (sona gizli INSERT düşmesin);
+  placeholder sayısı tam eşleşmelidir (eksik değer yanlışlıkla NULL bağlanmasın).
+  Handle'lar `sqlite.*` ile aynı havuzda (1-tabanlı), `db.close` sonrası
+  kullanım "invalid handle" hatası verir.
+- **İmzalı session** (`interp/Session.{h,cpp}`): `<session secret|secret-env|
+  secret-file cookie samesite secure maxage/>` — cookie değeri
+  `<hmac-sha256-hex>.<percentEncodedPayload>` biçimindedir; ziyaretçi içeriği
+  **kesinlikle forge edemez**. İmzalama/değişiklik/yanlış secret → oturum
+  sıfırlanır. Sırrı `<session>` içinde vermek mümkün, önerilen
+  `secret-env="APEX3_SESSION_SECRET"`. Sırrı olmayan projeler (geliştirme
+  modu) imzasız klasik cookie ile çalışmaya devam eder — mevcut davranış
+  bozulmadı. Cookie `Path/HttpOnly/SameSite/Secure/Max-Age` ayarları
+  `<session>`'dan gelir; `setSession(k,v)` / `session(k)` / `destroySession()`
+  iki motorda da aynı.
+  Payload'daki `;`/`=`/CR/LF percent-encode edilir → `Set-Cookie` başlığı
+  parçalanamaz/yeni çift sızdırılamaz.
+- **`common/Hmac.{h,cpp}`**: RFC 4231 test vektörleriyle doğrulanmış
+  `hmacSha256Hex` (uzun anahtar için ham 32 bayt özet kullanılır), sabit
+  zamanlı karşılaştırma, rastgele hex, percent-encode.
+- Yeni testler: `test_db.cpp`, `test_hmac.cpp`, `test_interp.cpp` (imzalı
+  cookie), `test_vm.cpp` (`vm_parity_db_namespace`).
+- Doküman: `docs/database.md`, `examples/db-*.apex3`.
+- **204 test, 0 hata** (win32 + win64 derlemelerinde).
+
 ## Kısıtlar / Notlar
 - MinGW GCC 16.2.0 (32-bit): C++14 hedefi, `std::filesystem` yok.
+- İki MSYS2 ortamı birlikteyken win32 derlemesi için `mingw32\bin`'in
+  `ucrt64\bin`'den **önce** PATH'te olması gerekir; aksi halde 32-bit
+  `cc1plus.exe` 64-bit `libstdc++-6.dll`'i yükler ve
+  `STATUS_INVALID_IMAGE_FORMAT (0xC000007B)` ile sessizce 1 döner.
 - miniz `MINIZ_NO_STDIO` ile bellek-tabanlı derlenir (MinGW `_wfopen_s` yok).
 - Win32 API'leri ANSI (A) sürümleri kullanılır; kullanıcı adı/klasöründe non-ASCII
   karakter olan yollarda sorun çıkabilir (ileride Unicode'a geçiş hedeflenir).

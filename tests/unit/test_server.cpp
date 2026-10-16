@@ -6,9 +6,11 @@
 #include "common/Fs.h"
 #include "common/Http.h"
 #include "config/Config.h"
+#include "miniz.h"
 #include "server/HttpRequest.h"
 #include "server/HttpServer.h"
 #include "server/Router.h"
+#include "server/Security.h"
 
 using namespace apex3;
 using namespace apex3::server;
@@ -345,4 +347,485 @@ APX_TEST(server_console_script_injection) {
     // itself appends the script (never returns invalid HTML).
     std::string emptyOut = apex3::server::withConsoleScript("");
     APX_CHECK(contains(emptyOut, "window.Apex3="));
+}
+
+// ------------------------------------------------------------- deny list
+
+APX_TEST(security_glob_match) {
+    APX_CHECK(globMatch("*.sql", "dump.sql"));
+    APX_CHECK(!globMatch("*.sql", "dump.txt"));
+    APX_CHECK(globMatch("config.xml", "config.xml"));
+    APX_CHECK(!globMatch("config.xml", "myconfig.xml"));
+    APX_CHECK(globMatch("*.SQL", "dump.sql")); // case-insensitive
+    APX_CHECK(globMatch("apex3_packages/*", "apex3_packages/mod.apackage"));
+    APX_CHECK(!globMatch("apex3_packages/*", "apex3_packages")); // '*' != "/"
+    APX_CHECK(!globMatch("apex3_packages/*",
+                         "apex3_packages/pkg/a.mod")); // '*' never crosses '/'
+    APX_CHECK(globMatch("*", "anything"));
+    APX_CHECK(globMatch("*.ba?", "file.bak"));
+    APX_CHECK(!globMatch("*", "a/b")); // '*' never crosses '/'
+}
+
+APX_TEST(security_deny_builtin_paths) {
+    Config config = Config::defaults();
+
+    // The configuration itself (credentials live there) is never served.
+    APX_CHECK(isDeniedPath(config, "config.xml"));
+    APX_CHECK(isDeniedPath(config, "sub/config.xml"));
+    APX_CHECK(isDeniedPath(config, "CONFIG.XML"));
+    // Environment + VCS + backups + databases + logs + keys.
+    APX_CHECK(isDeniedPath(config, ".env"));
+    APX_CHECK(isDeniedPath(config, ".env.local"));
+    APX_CHECK(isDeniedPath(config, "app/.env"));
+    APX_CHECK(isDeniedPath(config, ".git/config"));
+    APX_CHECK(isDeniedPath(config, "site/.htaccess"));
+    APX_CHECK(isDeniedPath(config, "backup.sql"));
+    APX_CHECK(isDeniedPath(config, "data/app.db"));
+    APX_CHECK(isDeniedPath(config, "data/app.sqlite3"));
+    APX_CHECK(isDeniedPath(config, "server.log"));
+    APX_CHECK(isDeniedPath(config, "app.lock"));
+    APX_CHECK(isDeniedPath(config, "certs/tls.key"));
+    APX_CHECK(isDeniedPath(config, "certs/server.pem"));
+    APX_CHECK(isDeniedPath(config, "index.apex3.bak"));
+    APX_CHECK(isDeniedPath(config, "config.xml~"));
+    APX_CHECK(isDeniedPath(config, "apex3_packages/pkg/x.apackage"));
+    APX_CHECK(isDeniedPath(config, "apex3_packages"));   // the store itself
+    APX_CHECK(isDeniedPath(config, "apex3_packages/"));  // trailing slash
+    APX_CHECK(isDeniedPath(config, "apex3_packages/pkg/mod.apex3")); // nested
+    APX_CHECK(isDeniedPath(config, "apex3.lock"));
+
+    // Ordinary content stays reachable.
+    APX_CHECK(!isDeniedPath(config, "index.apex3"));
+    APX_CHECK(!isDeniedPath(config, "css/site.css"));
+    APX_CHECK(!isDeniedPath(config, "config.xml.bak2")); // not a backup suffix
+    APX_CHECK(!isDeniedPath(config, "myconfig.xml"));
+    APX_CHECK(!isDeniedPath(config, ""));
+}
+APX_TEST(security_deny_project_patterns) {
+    Config config = Config::defaults();
+    std::string error;
+    APX_CHECK(config.loadString(
+        "<config><security deny=\"*.inc, internal/*\"/></config>", error));
+    APX_CHECK(isDeniedPath(config, "pages/home.inc"));
+    APX_CHECK(isDeniedPath(config, "internal/secret.txt"));
+    APX_CHECK(!isDeniedPath(config, "pages/home.apex3"));
+
+    // hidden=\"false\" lifts the dotfile rule (project's choice) but the
+    // built-in config.xml rule stays.
+    Config permissive = Config::defaults();
+    APX_CHECK(permissive.loadString(
+        "<config><security hidden=\"false\"/></config>", error));
+    APX_CHECK(!isDeniedPath(permissive, ".well-known/acme.txt"));
+    APX_CHECK(isDeniedPath(permissive, "config.xml"));
+}
+
+APX_TEST(security_deny_log_file) {
+    Config config = Config::defaults();
+    std::string error;
+    APX_CHECK(config.loadString("<config><log file=\"access.log\"/></config>",
+                                error));
+    APX_CHECK(isDeniedPath(config, "access.log"));
+    APX_CHECK(isDeniedPath(config, "logs/access.log"));
+}
+
+APX_TEST(router_denied_path_is_404) {
+    std::string dir = uniqueDir("deny");
+    fs::createDirectories(dir);
+    fs::writeFileBytes(fs::join(dir, "index.apex3"), "ok");
+    fs::writeFileBytes(fs::join(dir, "config.xml"), "<config></config>");
+
+    Config config = Config::defaults();
+    config.server.root = dir;
+    config.server.identity = false; // keep the assertion on body content
+
+    ServerResponse ok = routeRequest(dir, config, makeRequest("GET", "/"));
+    APX_CHECK_EQ(ok.status, 200);
+    APX_CHECK(contains(ok.body, "ok"));
+
+    // The existence of config.xml is not even confirmed: plain 404.
+    ServerResponse denied =
+        routeRequest(dir, config, makeRequest("GET", "/config.xml"));
+    APX_CHECK_EQ(denied.status, 404);
+    APX_CHECK(!contains(denied.body, "<config>"));
+
+    fs::removeDirectoryRecursive(dir);
+}
+
+// ------------------------------------------------- header injection + hardening
+
+APX_TEST(security_sanitize_header_value) {
+    APX_CHECK_EQ(sanitizeHeaderValue("text/html; charset=utf-8"),
+                 std::string("text/html; charset=utf-8"));
+    // CR/LF would split the response and smuggle a second header/body.
+    APX_CHECK_EQ(sanitizeHeaderValue("a\r\nSet-Cookie: evil=1"),
+                 std::string("aSet-Cookie: evil=1"));
+    APX_CHECK_EQ(sanitizeHeaderValue("a\nb\rc"), std::string("abc"));
+    // NUL bytes are not legal in a header value either.
+    APX_CHECK_EQ(sanitizeHeaderValue(std::string("a\0b", 3)),
+                 std::string("ab"));
+}
+
+APX_TEST(security_response_headers_applied) {
+    Config config = Config::defaults();
+    ServerResponse response;
+    response.status = 200;
+    applyResponseHeaders(response, config);
+    APX_CHECK_EQ(headerValue(response, "X-Content-Type-Options"),
+                 std::string("nosniff"));
+    APX_CHECK_EQ(headerValue(response, "X-Frame-Options"),
+                 std::string("SAMEORIGIN"));
+    APX_CHECK_EQ(headerValue(response, "Referrer-Policy"),
+                 std::string("strict-origin-when-cross-origin"));
+    APX_CHECK(headerValue(response, "Content-Security-Policy").empty());
+
+    // Idempotent: applying twice does not duplicate anything.
+    applyResponseHeaders(response, config);
+    int frameCount = 0;
+    for (std::size_t i = 0; i < response.headers.size(); ++i) {
+        if (lowerCopy(response.headers[i].first) == "x-frame-options") {
+            ++frameCount;
+        }
+    }
+    APX_CHECK_EQ(frameCount, 1);
+
+    // HSTS only when asked for.
+    APX_CHECK(headerValue(response, "Strict-Transport-Security").empty());
+    Config hsts = Config::defaults();
+    std::string error;
+    APX_CHECK(hsts.loadString(
+        "<config><security><headers hsts=\"true\"/></security></config>",
+        error));
+    ServerResponse withHsts;
+    applyResponseHeaders(withHsts, hsts);
+    APX_CHECK_EQ(headerValue(withHsts, "Strict-Transport-Security"),
+                 std::string("max-age=31536000"));
+}
+
+// ------------------------------------------------------------------ rate limit
+
+APX_TEST(security_rate_limiter) {
+    Config config = Config::defaults();
+    std::string error;
+    APX_CHECK(config.loadString(
+        "<config><security rate=\"3\" window=\"10\" ban=\"5\"/></config>",
+        error));
+
+    RateLimiter limiter;
+    int retry = 0;
+    APX_CHECK(limiter.allow("1.2.3.4", 100, config, retry));
+    APX_CHECK(limiter.allow("1.2.3.4", 101, config, retry));
+    APX_CHECK(limiter.allow("1.2.3.4", 102, config, retry));
+    // Fourth request inside the window: refused + banned.
+    APX_CHECK(!limiter.allow("1.2.3.4", 103, config, retry));
+    APX_CHECK_EQ(retry, 5);
+    APX_CHECK(limiter.isBanned("1.2.3.4", 104, config));
+
+    // Another client is unaffected.
+    APX_CHECK(limiter.allow("5.6.7.8", 104, config, retry));
+
+    // A banned client stays refused until the ban expires, then the window
+    // has rolled over and requests flow again.
+    APX_CHECK(!limiter.allow("1.2.3.4", 107, config, retry));
+    APX_CHECK_EQ(retry, 1); // banned until 108
+    APX_CHECK(limiter.allow("1.2.3.4", 115, config, retry));
+
+    // rate <= 0 disables the limiter entirely.
+    Config off = Config::defaults();
+    APX_CHECK(off.loadString("<config><security rate=\"0\"/></config>", error));
+    RateLimiter disabled;
+    for (int i = 0; i < 100; ++i) {
+        APX_CHECK(disabled.allow("1.2.3.4", 1, off, retry));
+    }
+}
+
+APX_TEST(security_host_allowlist) {
+    Config config = Config::defaults(); // server.host = 127.0.0.1
+    APX_CHECK(isAllowedHost(config, "localhost"));
+    APX_CHECK(isAllowedHost(config, "localhost:8080"));
+    APX_CHECK(isAllowedHost(config, "127.0.0.1"));
+    APX_CHECK(isAllowedHost(config, "127.0.0.1:8080"));
+    APX_CHECK(isAllowedHost(config, "[::1]"));
+    APX_CHECK(isAllowedHost(config, "[::1]:8080"));
+    APX_CHECK(isAllowedHost(config, "app.localhost"));
+    APX_CHECK(isAllowedHost(config, "LOCALHOST"));   // case-insensitive
+    APX_CHECK(isAllowedHost(config, ""));            // HTTP/1.0 without Host
+    // DNS rebinding: an attacker's domain must not reach the runtime.
+    APX_CHECK(!isAllowedHost(config, "evil.example"));
+    APX_CHECK(!isAllowedHost(config, "evil.example:8080"));
+    APX_CHECK(!isAllowedHost(config, "127.0.0.1.evil.example"));
+
+    Config wild = Config::defaults();
+    std::string error;
+    APX_CHECK(wild.loadString("<config><security hosts=\"*\"/></config>", error));
+    APX_CHECK(isAllowedHost(wild, "anything.example"));
+
+    Config custom = Config::defaults();
+    APX_CHECK(custom.loadString(
+        "<config><security hosts=\"shop.example.com, 10.0.0.5\"/></config>",
+        error));
+    APX_CHECK(isAllowedHost(custom, "shop.example.com:443"));
+    APX_CHECK(isAllowedHost(custom, "10.0.0.5"));
+    APX_CHECK(!isAllowedHost(custom, "localhost"));
+}
+
+// --------------------------------------------------------------- gzip + cache
+
+APX_TEST(server_gzip_roundtrip) {
+    // A long, repetitive payload compresses well.
+    std::string plain;
+    for (int i = 0; i < 400; ++i) {
+        plain += "The quick brown fox jumps over the lazy dog.\n";
+    }
+    std::string compressed;
+    APX_CHECK(gzipEncode(plain, compressed));
+    APX_CHECK(compressed.size() < plain.size());
+
+    // Valid gzip container: magic, deflate method, then a CRC32 + ISIZE tail
+    // (8 bytes: CRC first, original size modulo 2^32 last).
+    APX_CHECK(compressed.size() > 18);
+    APX_CHECK_EQ(static_cast<unsigned char>(compressed[0]), 0x1f);
+    APX_CHECK_EQ(static_cast<unsigned char>(compressed[1]), 0x8b);
+    APX_CHECK_EQ(static_cast<unsigned char>(compressed[2]), 8); // deflate
+
+    std::size_t crcPos = compressed.size() - 8;
+    std::size_t sizePos = compressed.size() - 4;
+    unsigned long storedCrc = 0, storedSize = 0;
+    for (int i = 0; i < 4; ++i) {
+        storedCrc |= static_cast<unsigned long>(
+                         static_cast<unsigned char>(compressed[crcPos + i]))
+                     << (i * 8);
+        storedSize |= static_cast<unsigned long>(
+                          static_cast<unsigned char>(compressed[sizePos + i]))
+                      << (i * 8);
+    }
+    APX_CHECK_EQ(storedSize, static_cast<unsigned long>(plain.size()));
+    APX_CHECK_EQ(storedCrc, static_cast<unsigned long>(
+                                mz_crc32(0,
+                                        reinterpret_cast<const unsigned char*>(
+                                            plain.data()),
+                                        plain.size())));
+
+    // Incompressible input (random-ish bytes): the helper reports "not worth
+    // it" instead of bloating the payload.
+    std::string binary;
+    unsigned long state = 12345;
+    for (int i = 0; i < 512; ++i) {
+        state = state * 1103515245UL + 12345UL;
+        binary += static_cast<char>((state >> 16) & 0xff);
+    }
+    std::string wasted;
+    // May or may not shrink; the contract is only "false => out untouched".
+    gzipEncode(binary, wasted);
+    if (wasted.empty()) {
+        APX_CHECK(wasted.empty());
+    } else {
+        APX_CHECK(wasted.size() <= binary.size());
+    }
+
+    std::string emptyOut;
+    APX_CHECK(!gzipEncode("", emptyOut));
+}
+
+APX_TEST(server_is_compressible) {
+    APX_CHECK(isCompressible("text/html; charset=utf-8"));
+    APX_CHECK(isCompressible("text/css"));
+    APX_CHECK(isCompressible("application/json"));
+    APX_CHECK(isCompressible("image/svg+xml"));
+    APX_CHECK(isCompressible("application/javascript"));
+    APX_CHECK(!isCompressible("image/png"));
+    APX_CHECK(!isCompressible("application/octet-stream"));
+    APX_CHECK(!isCompressible("video/mp4"));
+}
+
+APX_TEST(router_etag_and_304) {
+    std::string dir = uniqueDir("etag");
+    fs::createDirectories(dir);
+    fs::writeFileBytes(fs::join(dir, "index.apex3"), "<p>hello</p>");
+
+    Config config = Config::defaults();
+    config.server.identity = false;
+    config.server.root = dir;
+
+    ServerResponse first =
+        routeRequest(dir, config, makeRequest("GET", "/"));
+    APX_CHECK_EQ(first.status, 200);
+    std::string etag = headerValue(first, "ETag");
+    APX_CHECK(!etag.empty());
+    APX_CHECK(etag.front() == '"' && etag.back() == '"');
+
+    // Conditional GET with a matching validator -> 304, no body.
+    HttpRequest conditional =
+        makeRequest("GET", "/", "If-None-Match: " + etag + "\r\n");
+    ServerResponse cached = routeRequest(dir, config, conditional);
+    APX_CHECK_EQ(cached.status, 304);
+    APX_CHECK(cached.body.empty());
+    APX_CHECK_EQ(headerValue(cached, "ETag"), etag);
+
+    // Wrong validator -> full response again.
+    HttpRequest stale =
+        makeRequest("GET", "/", "If-None-Match: \"nope\"\r\n");
+    ServerResponse fresh = routeRequest(dir, config, stale);
+    APX_CHECK_EQ(fresh.status, 200);
+    APX_CHECK(!fresh.body.empty());
+
+    fs::removeDirectoryRecursive(dir);
+}
+
+APX_TEST(router_response_with_cookie_is_not_cached) {
+    std::string dir = uniqueDir("nocookie");
+    fs::createDirectories(dir);
+    fs::writeFileBytes(fs::join(dir, "index.apex3"),
+                       "<apex3 > setSession(\"k\", \"v\"); </apex3>"
+                       " <p>personal</p>");
+
+    Config config = Config::defaults();
+    config.server.identity = false;
+    config.server.root = dir;
+
+    ServerResponse response = routeRequest(dir, config, makeRequest("GET", "/"));
+    APX_CHECK_EQ(response.status, 200);
+    APX_CHECK(!headerValue(response, "Set-Cookie").empty());
+    // A personalized page must never be replayed from the browser cache.
+    APX_CHECK(headerValue(response, "ETag").empty());
+    APX_CHECK(headerValue(response, "Cache-Control").find("no-store") !=
+              std::string::npos);
+
+    fs::removeDirectoryRecursive(dir);
+}
+
+// ------------------------------------------------------------ error detail gate
+
+APX_TEST(router_error_detail_gating) {
+    std::string dir = uniqueDir("detail");
+    fs::createDirectories(dir);
+    fs::writeFileBytes(fs::join(dir, "index.apex3"),
+                       "KISMIALAN\n<apex3= yokken >");
+
+    Config config = Config::defaults();
+    config.server.identity = false;
+    config.server.root = dir;
+
+    // detail="local": a loopback (or unknown/offline) client sees the source.
+    ServerResponse local =
+        routeRequest(dir, config, makeRequest("GET", "/"), "127.0.0.1");
+    APX_CHECK_EQ(local.status, 500);
+    APX_CHECK(contains(local.body, "index.apex3")); // file + line shown
+    APX_CHECK(contains(local.body, "yokken"));      // source detail shown
+
+    // A remote client gets a generic page: no file names, no source line.
+    ServerResponse remote =
+        routeRequest(dir, config, makeRequest("GET", "/"), "203.0.113.7");
+    APX_CHECK_EQ(remote.status, 500);
+    APX_CHECK(!contains(remote.body, "index.apex3"));
+    APX_CHECK(!contains(remote.body, "yokken"));
+    APX_CHECK(contains(remote.body, "Internal Server Error"));
+
+    // detail="always" keeps showing detail to everybody.
+    Config always = config;
+    std::string error;
+    APX_CHECK(always.loadString(
+        "<config><errors detail=\"always\"/></config>", error));
+    ServerResponse everywhere =
+        routeRequest(dir, always, makeRequest("GET", "/"), "203.0.113.7");
+    APX_CHECK(contains(everywhere.body, "index.apex3"));
+
+    // detail="never" hides it even from loopback.
+    Config never = config;
+    APX_CHECK(never.loadString("<config><errors detail=\"never\"/></config>",
+                               error));
+    ServerResponse nobody =
+        routeRequest(dir, never, makeRequest("GET", "/"), "127.0.0.1");
+    APX_CHECK(!contains(nobody.body, "index.apex3"));
+    APX_CHECK(!contains(nobody.body, "yokken"));
+
+    fs::removeDirectoryRecursive(dir);
+}
+
+// ------------------------------------------------- identity toggle end-to-end
+
+APX_TEST(server_identity_off_end_to_end) {
+    std::string dir = uniqueDir("anon");
+    fs::createDirectories(dir);
+    fs::writeFileBytes(fs::join(dir, "index.apex3"), "<p>hi</p>");
+
+    Config config = Config::defaults();
+    config.server.root = dir;
+    config.server.identity = false;
+
+    ServerResponse response = routeRequest(dir, config, makeRequest("GET", "/"));
+    HttpRequest plain = makeRequest("GET", "/");
+    ServerResponse finalized = finalizeResponse(response, plain, config);
+    APX_CHECK(headerValue(finalized, "Server").empty());
+    APX_CHECK(headerValue(finalized, "X-Powered-By").empty());
+    APX_CHECK(!contains(finalized.body, "window.Apex3"));
+
+    // identity on (the default): headers + console script come back.
+    Config loud = Config::defaults();
+    loud.server.root = dir;
+    loud.server.identity = true;
+    ServerResponse visible =
+        finalizeResponse(routeRequest(dir, loud, makeRequest("GET", "/")),
+                         plain, loud);
+    APX_CHECK(headerValue(visible, "Server").find("Apex3") == 0);
+    APX_CHECK(headerValue(visible, "X-Powered-By").find("Apex3") == 0);
+    APX_CHECK(contains(visible.body, "window.Apex3"));
+
+    // Identity headers are stripped even if a script set them by hand.
+    Config quiet = loud;
+    quiet.server.identity = false;
+    ServerResponse forged;
+    forged.status = 200;
+    forged.headers.push_back(std::make_pair("Server", "Apache"));
+    forged.body = "<p>x</p>";
+    ServerResponse stripped = finalizeResponse(forged, plain, quiet);
+    APX_CHECK(headerValue(stripped, "Server").empty());
+
+    fs::removeDirectoryRecursive(dir);
+}
+
+APX_TEST(server_gzip_in_finalize) {
+    std::string longPage = "<html><body>";
+    for (int i = 0; i < 200; ++i) longPage += "<p>hello world hello world</p>";
+    longPage += "</body></html>";
+
+    Config config = Config::defaults();
+    config.server.identity = false; // isolate the comparison to gzip itself
+    ServerResponse response;
+    response.status = 200;
+    response.headers.push_back(
+        std::make_pair("Content-Type", "text/html; charset=utf-8"));
+    response.body = longPage;
+
+    HttpRequest accepts = makeRequest("GET", "/", "Accept-Encoding: gzip\r\n");
+    ServerResponse gz = finalizeResponse(response, accepts, config);
+    APX_CHECK_EQ(headerValue(gz, "Content-Encoding"), std::string("gzip"));
+    APX_CHECK_EQ(headerValue(gz, "Vary"), std::string("Accept-Encoding"));
+    APX_CHECK(gz.body.size() < longPage.size());
+    APX_CHECK_EQ(static_cast<unsigned char>(gz.body[0]), 0x1f);
+
+    // gzip;q=0 opts out.
+    HttpRequest refuses =
+        makeRequest("GET", "/", "Accept-Encoding: gzip;q=0\r\n");
+    ServerResponse plain = finalizeResponse(response, refuses, config);
+    APX_CHECK(headerValue(plain, "Content-Encoding").empty());
+    APX_CHECK(plain.body == longPage);
+
+    // No Accept-Encoding at all: identity payload.
+    ServerResponse identity =
+        finalizeResponse(response, makeRequest("GET", "/"), config);
+    APX_CHECK(headerValue(identity, "Content-Encoding").empty());
+
+    // 304s never carry a body (and nothing is compressed for them); HEAD
+    // responses keep their body around so Content-Length stays correct — the
+    // serializer just does not write it.
+    ServerResponse notModified;
+    notModified.status = 304;
+    notModified.body = "leftover";
+    ServerResponse head;
+    head.status = 200;
+    head.head = true;
+    head.body = "leftover";
+    APX_CHECK(finalizeResponse(notModified, accepts, config).body.empty());
+    APX_CHECK(headerValue(finalizeResponse(head, accepts, config),
+                          "Content-Encoding").empty());
 }

@@ -21,7 +21,7 @@ public:
     Renderer(const Source& source, Diagnostics& diagnostics, std::ostream& out,
              const ImportResolver& importResolver = ImportResolver(),
              const RequestData* request = NULL,
-             Engine engine = Engine::Tree);
+             Engine engine = Engine::Tree, const Config* config = NULL);
     ~Renderer();
 
     void render(const std::vector<TemplateSegment>& segments);

@@ -1,0 +1,51 @@
+<!DOCTYPE html>
+<html>
+<head>
+  <title>Apex3 db — adlı bağlantı + işlem</title>
+</head>
+<body>
+  <apex3>
+      // No argument: uses <database default="app"/> from config.xml.
+      // A named one would be: db.open("app")   (see docs/database.md)
+      let conn = db.open();
+
+      db.exec(conn, "CREATE TABLE IF NOT EXISTS visit (" +
+                    "id INTEGER PRIMARY KEY, path TEXT, seen_at TEXT)");
+
+      // A transaction: everything below is applied together or not at all.
+      // Apex3.Info("request") is "METHOD path" under serve, "" under `apex3 run`.
+      db.begin(conn);
+      db.exec(conn, "INSERT INTO visit (path, seen_at) VALUES (?, ?)",
+                  [Apex3.Info("request"), now()]);
+      db.commit(conn);
+
+      let rows = db.query(conn,
+          "SELECT id, path, seen_at FROM visit ORDER BY id DESC LIMIT 5");
+      let total = db.query(conn, "SELECT COUNT(*) FROM visit");
+  </apex3>
+
+  <h1>Son ziyaretler</h1>
+  <p>Toplam: <apex3= total[1][0] ></p>
+  <table border="1" cellpadding="6">
+    <thead>
+      <tr><th>#</th><th>Yol</th><th>Zaman</th></tr>
+    </thead>
+    <tbody>
+      <apex3>
+          for (let i = 1; i < len(rows); i = i + 1) {
+              Write("<tr><td>" + esc(rows[i][0]) + "</td><td>" +
+                    esc(rows[i][1]) + "</td><td>" + esc(rows[i][2]) +
+                    "</td></tr>");
+          }
+      </apex3>
+    </tbody>
+  </table>
+
+  <p>
+    Bağlayıcı: <apex3= db.driver(conn) ><br>
+    Sürüm: <apex3= db.version(conn) >
+  </p>
+
+  <apex3> db.close(conn); </apex3>
+</body>
+</html>

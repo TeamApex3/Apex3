@@ -18,6 +18,8 @@ add_executable(apex3_tests
     test_vm.cpp
     test_server.cpp
     test_errorpage.cpp
+    test_db.cpp
+    test_hmac.cpp
 )
 
 target_link_libraries(apex3_tests PRIVATE apex3core)

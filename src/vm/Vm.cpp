@@ -5,64 +5,48 @@
 #include <sstream>
 
 #include "parser/TemplateParser.h"
+#include "interp/Session.h"
 #include "server/ErrorPage.h"
 #include "template/TemplateScanner.h"
 
 namespace apex3 {
 
 Vm::Vm(const Source& source, Diagnostics& diagnostics, std::ostream& out,
-       const ImportResolver& importResolver, const RequestData* request)
+       const ImportResolver& importResolver, const RequestData* request,
+       const Config* config)
     : source_(source), diagnostics_(diagnostics), out_(out),
       importResolver_(importResolver) {
+    if (config) {
+        config_ = *config;
+    } else {
+        config_ = Config::defaults();
+    }
+    sessionSettings_ = config_.session;
+    sessionSecret_ = config_.sessionSecret();
     compiler_ = new Compiler(source_, diagnostics_, *this);
     installCoreNatives();
     registerStdlib(*this);
     if (request) {
         hasRequest_ = true;
         request_ = *request;
-        // Parse cookies from the Cookie header.
+        // Parse cookies from the Cookie header (shared parser).
         for (std::size_t i = 0; i < request_.headers.size(); ++i) {
             if (vmutil::lowerAscii(request_.headers[i].first) == "cookie") {
-                // Reuse the shared parser via a small local copy.
-                const std::string& header = request_.headers[i].second;
-                std::size_t pos = 0;
-                while (pos < header.size()) {
-                    std::size_t semi = header.find(';', pos);
-                    std::string pair = header.substr(
-                        pos, semi == std::string::npos ? std::string::npos
-                                                       : semi - pos);
-                    std::size_t eq = pair.find('=');
-                    if (eq != std::string::npos) {
-                        std::string name = pair.substr(0, eq);
-                        std::string value = pair.substr(eq + 1);
-                        while (!name.empty() && name[0] == ' ')
-                            name.erase(0, 1);
-                        while (!value.empty() && value[0] == ' ')
-                            value.erase(0, 1);
-                        if (!name.empty()) request_.cookies[name] = value;
-                    }
-                    if (semi == std::string::npos) break;
-                    pos = semi + 1;
-                }
+                session::parseCookieHeader(request_.headers[i].second,
+                                           request_.cookies);
             }
         }
-        // Load session from the apex3_session cookie.
+        // Load the session from the cookie. With a signing secret configured
+        // the payload must carry a valid HMAC, so a forged cookie is ignored.
+        std::string cookie = session::cookieName(sessionSettings_);
         std::map<std::string, std::string>::const_iterator it =
-            request_.cookies.find("apex3_session");
+            request_.cookies.find(cookie);
         if (it != request_.cookies.end()) {
-            const std::string& value = it->second;
-            std::size_t pos = 0;
-            while (pos < value.size()) {
-                std::size_t semi = value.find(';', pos);
-                std::string pair = value.substr(
-                    pos, semi == std::string::npos ? std::string::npos
-                                                   : semi - pos);
-                std::size_t eq = pair.find('=');
-                if (eq != std::string::npos) {
-                    request_.session[pair.substr(0, eq)] = pair.substr(eq + 1);
-                }
-                if (semi == std::string::npos) break;
-                pos = semi + 1;
+            std::string payload;
+            if (sessionSettings_.enabled &&
+                session::verifySessionCookie(it->second, sessionSecret_,
+                                             payload)) {
+                session::deserializeSession(payload, request_.session);
             }
         }
         installRequestGlobals();
@@ -135,25 +119,61 @@ void Vm::appendResponseHeader(const std::string& name, const std::string& value)
 }
 
 long long Vm::sqliteOpen(const std::string& path, std::string& errorOut) {
-    std::shared_ptr<SqliteConn> conn = std::make_shared<SqliteConn>();
-    if (!conn->open(path, &errorOut)) {
-        return 0;
-    }
-    sqliteConnections_.push_back(conn);
-    // 1-based so handle 0 always means "invalid".
-    return static_cast<long long>(sqliteConnections_.size());
+    DbOptions options;
+    options.driver = "sqlite";
+    options.path = path;
+    return dbOpen(options, errorOut);
 }
 
 SqliteConn* Vm::sqliteConn(long long handle) {
-    if (handle < 1 || static_cast<std::size_t>(handle) > sqliteConnections_.size()) {
-        return NULL;
-    }
-    SqliteConn* conn = sqliteConnections_[static_cast<std::size_t>(handle) - 1].get();
-    return (conn && conn->isOpen()) ? conn : NULL;
+    return dynamic_cast<SqliteConn*>(dbConn(handle));
 }
 
 bool Vm::sqliteClose(long long handle) {
-    SqliteConn* conn = sqliteConn(handle);
+    return dbClose(handle);
+}
+
+long long Vm::dbOpen(const DbOptions& options, std::string& errorOut) {
+    std::unique_ptr<DbConn> conn = createDbConn(options.driver, errorOut);
+    if (!conn) return 0;
+    if (!conn->open(options, &errorOut)) return 0;
+    dbConnections_.push_back(std::shared_ptr<DbConn>(conn.release()));
+    // 1-based so handle 0 always means "invalid".
+    return static_cast<long long>(dbConnections_.size());
+}
+
+long long Vm::dbOpenNamed(const std::string& name, std::string& errorOut) {
+    const DatabaseConnection* connection = config_.findConnection(name);
+    if (!connection) {
+        std::string wanted = name.empty() ? config_.database.defaultName : name;
+        errorOut = "connection '" + wanted +
+                   "' is not defined in config.xml (<database><connection/>)";
+        return 0;
+    }
+    DbOptions options;
+    options.driver = connection->driver;
+    options.path = connection->path;
+    options.host = connection->host;
+    options.port = connection->port;
+    options.database = connection->database;
+    options.user = connection->user;
+    options.password = connection->password;
+    options.charset = connection->charset;
+    options.dsn = connection->dsn;
+    options.connectTimeout = connection->connectTimeout;
+    return dbOpen(options, errorOut);
+}
+
+DbConn* Vm::dbConn(long long handle) {
+    if (handle < 1 || static_cast<std::size_t>(handle) > dbConnections_.size()) {
+        return NULL;
+    }
+    DbConn* conn = dbConnections_[static_cast<std::size_t>(handle) - 1].get();
+    return (conn && conn->isOpen()) ? conn : NULL;
+}
+
+bool Vm::dbClose(long long handle) {
+    DbConn* conn = dbConn(handle);
     if (!conn) return false;
     conn->close();
     return true;
@@ -656,7 +676,11 @@ void Vm::installCoreNatives() {
     defineNative("destroySession", 0, [](Vm& vm, VmValue*, int, const Span&) {
         vm.mutableRequestData().session.clear();
         vm.mutableRequestData().sessionDirty = true;
-        vm.appendResponseHeader("Set-Cookie", "apex3_session=; Path=/; HttpOnly; Max-Age=0");
+        vm.appendResponseHeader(
+            "Set-Cookie",
+            session::buildSetCookie(
+                session::cookieName(vm.sessionSettings()), std::string(), 0,
+                vm.sessionSettings()));
         return VmValue::makeNil();
     });
     defineNative("redirect", -1, [](Vm& vm, VmValue* args, int argc,

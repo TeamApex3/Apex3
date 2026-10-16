@@ -244,5 +244,82 @@ bool packageNameToPath(const std::string& name, std::string& out) {
     return true;
 }
 
+std::string getEnv(const std::string& name, const std::string& fallback) {
+    if (name.empty()) return fallback;
+    char buffer[32768];
+    DWORD len = GetEnvironmentVariableA(name.c_str(), buffer,
+                                        static_cast<DWORD>(sizeof(buffer)));
+    if (len == 0 || len >= sizeof(buffer)) return fallback;
+    return std::string(buffer, len);
+}
+
+std::string canonical(const std::string& path) {
+    // Resolves symlinks / junctions / subst drives so that a served path can
+    // never point outside the served root. Falls back to GetFullPathNameA
+    // when the file cannot be opened (it may not exist yet).
+    HANDLE handle = CreateFileA(toNativeSlashes(path).c_str(), 0,
+                                FILE_SHARE_READ | FILE_SHARE_WRITE |
+                                    FILE_SHARE_DELETE,
+                                NULL, OPEN_EXISTING,
+                                FILE_FLAG_BACKUP_SEMANTICS, NULL);
+    if (handle == INVALID_HANDLE_VALUE) return absolute(path);
+
+    char buffer[MAX_PATH * 4];
+    DWORD len = GetFinalPathNameByHandleA(handle, buffer,
+                                          static_cast<DWORD>(sizeof(buffer)),
+                                          FILE_NAME_NORMALIZED);
+    CloseHandle(handle);
+    if (len == 0 || len >= sizeof(buffer)) return absolute(path);
+
+    std::string resolved(buffer, len);
+    // "\\\\?\\C:\\..." -> "C:\\..."
+    if (resolved.size() > 4 && resolved.compare(0, 4, "\\\\?\\") == 0) {
+        resolved = resolved.substr(4);
+    }
+    return resolved;
+}
+
+std::string expandEnv(const std::string& text) {
+    std::string out;
+    std::size_t pos = 0;
+    while (pos < text.size()) {
+        std::size_t open = text.find("${ENV:", pos);
+        if (open == std::string::npos) {
+            out += text.substr(pos);
+            break;
+        }
+        out += text.substr(pos, open - pos);
+        std::size_t close = text.find('}', open + 6);
+        if (close == std::string::npos) {
+            out += text.substr(open);
+            break;
+        }
+        std::string name = text.substr(open + 6, close - open - 6);
+        out += getEnv(name);
+        pos = close + 1;
+    }
+    return out;
+}
+
+bool isLoopbackAddress(const std::string& address) {
+    // Empty/unknown client means "not a remote visitor" (CLI runs, unit
+    // tests) and keeps full diagnostics.
+    if (address.empty()) return true;
+    std::string value = address;
+    for (std::size_t i = 0; i < value.size(); ++i) {
+        if (value[i] >= 'A' && value[i] <= 'Z') {
+            value[i] = static_cast<char>(value[i] + 32);
+        }
+    }
+    if (value == "127.0.0.1" || value == "localhost" || value == "::1" ||
+        value == "[::1]") {
+        return true;
+    }
+    // "127.x.y.z" and the IPv4-mapped IPv6 form "::ffff:127.x.y.z".
+    if (value.compare(0, 7, "127.") == 0) return true;
+    if (value.compare(0, 10, "::ffff:127.") == 0) return true;
+    return false;
+}
+
 } // namespace fs
 } // namespace apex3

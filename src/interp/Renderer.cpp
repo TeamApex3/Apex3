@@ -3,6 +3,7 @@
 #include <map>
 #include <string>
 
+#include "interp/Session.h"
 #include "lexer/Lexer.h"
 #include "parser/Parser.h"
 #include "vm/Vm.h"
@@ -11,11 +12,12 @@ namespace apex3 {
 
 Renderer::Renderer(const Source& source, Diagnostics& diagnostics,
                    std::ostream& out, const ImportResolver& importResolver,
-                   const RequestData* request, Engine engine)
+                   const RequestData* request, Engine engine,
+                   const Config* config)
     : source_(source), diagnostics_(diagnostics),
-      interpreter_(source, diagnostics, out, importResolver, request) {
+      interpreter_(source, diagnostics, out, importResolver, request, config) {
     if (engine == Engine::Bytecode) {
-        vm_.reset(new Vm(source, diagnostics, out, importResolver, request));
+        vm_.reset(new Vm(source, diagnostics, out, importResolver, request, config));
         useVm_ = true;
     }
 }
@@ -67,34 +69,35 @@ void Renderer::render(const std::vector<TemplateSegment>& segments) {
         }
     }
 
-    // Flush the session cookie if it was modified during rendering.
+    // Flush the session cookie if it was modified during rendering. The value
+    // is signed with the configured secret so a visitor can never forge session
+    // contents, and it is percent-encoded so ';' / CR / LF inside a value can
+    // never break the header.
     if (useVm_) {
         if (vm_->mutableRequestData().sessionDirty) {
-            std::string value;
-            const std::map<std::string, std::string>& session =
-                vm_->requestData().session;
-            for (std::map<std::string, std::string>::const_iterator it =
-                     session.begin();
-                 it != session.end(); ++it) {
-                if (!value.empty()) value += ';';
-                value += it->first + '=' + it->second;
-            }
-            vm_->appendResponseHeader("Set-Cookie",
-                                      "apex3_session=" + value + "; Path=/; HttpOnly");
+            const SessionSettings& settings = vm_->sessionSettings();
+            std::string payload = session::serializeSession(
+                vm_->requestData().session);
+            std::string value =
+                session::signSessionPayload(payload, vm_->sessionSecret());
+            vm_->appendResponseHeader(
+                "Set-Cookie",
+                session::buildSetCookie(
+                    session::cookieName(settings), value, settings.maxAge,
+                    settings));
         }
     } else {
         if (interpreter_.mutableRequestData().sessionDirty) {
-            std::string value;
-            const std::map<std::string, std::string>& session =
-                interpreter_.requestData().session;
-            for (std::map<std::string, std::string>::const_iterator it =
-                     session.begin();
-                 it != session.end(); ++it) {
-                if (!value.empty()) value += ';';
-                value += it->first + '=' + it->second;
-            }
+            const SessionSettings& settings = interpreter_.sessionSettings();
+            std::string payload = session::serializeSession(
+                interpreter_.requestData().session);
+            std::string value =
+                session::signSessionPayload(payload, interpreter_.sessionSecret());
             interpreter_.appendResponseHeader(
-                "Set-Cookie", "apex3_session=" + value + "; Path=/; HttpOnly");
+                "Set-Cookie",
+                session::buildSetCookie(
+                    session::cookieName(settings), value, settings.maxAge,
+                    settings));
         }
     }
 }

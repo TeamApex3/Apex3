@@ -14,4 +14,20 @@
     <!-- <registry url="https://example.com/apex3/index.xml"/> -->
     <install-dir>apex3_packages</install-dir>
   </packages>
+
+  <!-- Adlandirilmis veritabani baglantilari: db.open() / db.open("app") -->
+  <!-- Ayrinti: docs/database.md -->
+  <database default="app">
+    <connection name="app" driver="sqlite" path="./examples.db"/>
+    <!--
+    <connection name="reports" driver="mysql" host="db.internal" dbname="reports"
+                user="reader" password-env="REPORTS_PW"/>
+    <connection name="dwh" driver="odbc" dsn="Driver={MariaDB ODBC 3.1 Driver};Server=wh;"/>
+    -->
+  </database>
+
+  <!-- Imzali oturum cookie'si (bkz. docs/language.md 9.1).
+       Sirlari config.xml'de tutmayin: secret-env veya secret-file kullanin.
+    <session secret-env="APEX3_SESSION_SECRET" samesite="Lax"/>
+  -->
 </config>

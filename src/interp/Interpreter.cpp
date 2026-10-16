@@ -10,6 +10,7 @@
 #include <cmath>
 
 #include "common/Http.h"
+#include "interp/Session.h"
 #include "lexer/Lexer.h"
 #include "parser/TemplateParser.h"
 #include "server/ErrorPage.h"
@@ -82,69 +83,14 @@ std::string queryLookup(const std::string& query, const std::string& key) {
     return std::string();
 }
 
-// Parses a Cookie header ("a=1; b=2") into a map.
-void parseCookieHeader(const std::string& header,
-                       std::map<std::string, std::string>& out) {
-    std::size_t pos = 0;
-    while (pos < header.size()) {
-        std::size_t semi = header.find(';', pos);
-        std::string pair = header.substr(pos, semi == std::string::npos
-                                                 ? std::string::npos
-                                                 : semi - pos);
-        std::size_t eq = pair.find('=');
-        if (eq != std::string::npos) {
-            std::string name = pair.substr(0, eq);
-            std::string value = pair.substr(eq + 1);
-            // trim leading/trailing spaces
-            while (!name.empty() && name[0] == ' ') name.erase(0, 1);
-            while (!name.empty() && name[name.size() - 1] == ' ')
-                name.erase(name.size() - 1);
-            while (!value.empty() && value[0] == ' ') value.erase(0, 1);
-            while (!value.empty() && value[value.size() - 1] == ' ')
-                value.erase(value.size() - 1);
-            if (!name.empty()) out[name] = value;
-        }
-        if (semi == std::string::npos) break;
-        pos = semi + 1;
-    }
-}
+// Parses a Cookie header ("a=1; b=2") into a map.  (shared, interp/Session.h)
 
-// Serializes a session map into a cookie value ("k1=v1;k2=v2").
-// Values are percent-encoded so ';' and '=' inside them are safe.
-std::string serializeSession(const std::map<std::string, std::string>& session) {
-    std::string out;
-    for (std::map<std::string, std::string>::const_iterator it = session.begin();
-         it != session.end(); ++it) {
-        if (!out.empty()) out += ';';
-        out += it->first + '=' + it->second;
-    }
-    return out;
-}
-
-// Deserializes a session cookie value back into a map.
-void deserializeSession(const std::string& value,
-                        std::map<std::string, std::string>& out) {
-    std::size_t pos = 0;
-    while (pos < value.size()) {
-        std::size_t semi = value.find(';', pos);
-        std::string pair = value.substr(pos, semi == std::string::npos
-                                                 ? std::string::npos
-                                                 : semi - pos);
-        std::size_t eq = pair.find('=');
-        if (eq != std::string::npos) {
-            out[pair.substr(0, eq)] = pair.substr(eq + 1);
-        }
-        if (semi == std::string::npos) break;
-        pos = semi + 1;
-    }
-}
-
-// Builds a Set-Cookie header value. maxAge < 0 means no Max-Age attribute.
-std::string buildSetCookie(const std::string& name, const std::string& value,
+// Builds a Set-Cookie header value honouring the <session> settings
+// (SameSite/Secure/HttpOnly + CRLF sanitization). maxAge < 0 => session cookie.
+std::string buildSetCookie(const SessionSettings& settings,
+                           const std::string& name, const std::string& value,
                            long long maxAge) {
-    std::string out = name + "=" + value + "; Path=/; HttpOnly";
-    if (maxAge >= 0) out += "; Max-Age=" + std::to_string(maxAge);
-    return out;
+    return session::buildSetCookie(name, value, maxAge, settings);
 }
 
 // Converts an Apex3 scalar into a SQLite bind parameter. Booleans bind as the
@@ -163,6 +109,24 @@ SqliteParam sqliteParamOf(Interpreter& interp, const Value& v,
     interp.runtimeError(span, std::string(fname) +
                                   "() parameters must be scalar values");
     return SqliteParam::makeNull(); // unreachable (runtimeError is noreturn)
+}
+
+// Converts an Apex3 scalar into a generic Db bind parameter. Same conversion
+// rules as sqliteParamOf (bool -> 1/0, nil -> NULL, non-scalars rejected) so
+// the runtime error stays byte-identical in both engines.
+DbParam dbParamOf(Interpreter& interp, const Value& v, const Span& span,
+                  const char* fname) {
+    switch (v.type) {
+    case Value::Type::Nil: return DbParam::makeNull();
+    case Value::Type::Bool: return DbParam::makeInt(v.boolean ? 1 : 0);
+    case Value::Type::Int: return DbParam::makeInt(v.integer);
+    case Value::Type::Float: return DbParam::makeFloat(v.number);
+    case Value::Type::String: return DbParam::makeText(*v.text);
+    default: break;
+    }
+    interp.runtimeError(span, std::string(fname) +
+                                  "() parameters must be scalar values");
+    return DbParam::makeNull(); // unreachable (runtimeError is noreturn)
 }
 
 // Shared implementation of the http.post/put/delete/request natives.
@@ -248,10 +212,18 @@ Value BoundMethod::call(Interpreter& interp, std::vector<Value>& args,
 // ------------------------------------------------------------------ Interpreter
 
 Interpreter::Interpreter(const Source& source, Diagnostics& diagnostics,
-                         std::ostream& out, const ImportResolver& importResolver,
-                         const RequestData* request)
+                         std::ostream& out,
+                         const ImportResolver& importResolver,
+                         const RequestData* request, const Config* config)
     : source_(source), diagnostics_(diagnostics), out_(out),
       importResolver_(importResolver) {
+    if (config) {
+        config_ = *config;
+    } else {
+        config_ = Config::defaults();
+    }
+    sessionSettings_ = config_.session;
+    sessionSecret_ = config_.sessionSecret();
     globals_ = std::make_shared<Env>();
     env_ = globals_;
     if (request) {
@@ -260,14 +232,23 @@ Interpreter::Interpreter(const Source& source, Diagnostics& diagnostics,
         // Parse cookies from the Cookie header.
         for (std::size_t i = 0; i < request_.headers.size(); ++i) {
             if (lowerAscii(request_.headers[i].first) == "cookie") {
-                parseCookieHeader(request_.headers[i].second, request_.cookies);
+                session::parseCookieHeader(request_.headers[i].second,
+                                           request_.cookies);
             }
         }
-        // Load session from the apex3_session cookie.
+        // Load the session from the cookie. With a signing secret configured
+        // the payload must carry a valid HMAC, so a forged cookie is ignored
+        // instead of being trusted.
+        std::string cookie = session::cookieName(sessionSettings_);
         std::map<std::string, std::string>::const_iterator it =
-            request_.cookies.find("apex3_session");
+            request_.cookies.find(cookie);
         if (it != request_.cookies.end()) {
-            deserializeSession(it->second, request_.session);
+            std::string payload;
+            if (sessionSettings_.enabled &&
+                session::verifySessionCookie(it->second, sessionSecret_,
+                                             payload)) {
+                session::deserializeSession(payload, request_.session);
+            }
         }
     }
 
@@ -401,7 +382,9 @@ Interpreter::Interpreter(const Source& source, Diagnostics& diagnostics,
             maxAge = args[2].integer;
         }
         interp.appendResponseHeader(
-            "Set-Cookie", buildSetCookie(*args[0].text, *args[1].text, maxAge));
+            "Set-Cookie",
+            buildSetCookie(interp.sessionSettings(), *args[0].text,
+                           *args[1].text, maxAge));
         return Value::makeNil();
     });
     // --- session access ---
@@ -431,7 +414,11 @@ Interpreter::Interpreter(const Source& source, Diagnostics& diagnostics,
                      interp.mutableRequestData().session.clear();
                      interp.mutableRequestData().sessionDirty = true;
                      interp.appendResponseHeader(
-                         "Set-Cookie", buildSetCookie("apex3_session", "", 0));
+                         "Set-Cookie",
+                         buildSetCookie(interp.sessionSettings(),
+                                        session::cookieName(
+                                            interp.sessionSettings()),
+                                        std::string(), 0));
                      return Value::makeNil();
                  });
     defineNative("redirect", -1, [](Interpreter& interp, std::vector<Value>& args,
@@ -462,6 +449,7 @@ Interpreter::Interpreter(const Source& source, Diagnostics& diagnostics,
     installJsonNamespace();
     installHttpNamespace();
     installSqliteNamespace();
+    installDbNamespace();
     if (hasRequest_) installRequestGlobals();
 
 }
@@ -1213,25 +1201,63 @@ void Interpreter::installHttpNamespace() {
 }
 
 long long Interpreter::sqliteOpen(const std::string& path, std::string& errorOut) {
-    std::shared_ptr<SqliteConn> conn = std::make_shared<SqliteConn>();
-    if (!conn->open(path, &errorOut)) {
-        return 0;
-    }
-    sqliteConnections_.push_back(conn);
-    // 1-based so handle 0 always means "invalid".
-    return static_cast<long long>(sqliteConnections_.size());
+    DbOptions options;
+    options.driver = "sqlite";
+    options.path = path;
+    return dbOpen(options, errorOut);
 }
 
 SqliteConn* Interpreter::sqliteConn(long long handle) {
-    if (handle < 1 || static_cast<std::size_t>(handle) > sqliteConnections_.size()) {
-        return NULL;
-    }
-    SqliteConn* conn = sqliteConnections_[static_cast<std::size_t>(handle) - 1].get();
-    return (conn && conn->isOpen()) ? conn : NULL;
+    return dynamic_cast<SqliteConn*>(dbConn(handle));
 }
 
 bool Interpreter::sqliteClose(long long handle) {
-    SqliteConn* conn = sqliteConn(handle);
+    return dbClose(handle);
+}
+
+long long Interpreter::dbOpen(const DbOptions& options, std::string& errorOut) {
+    std::unique_ptr<DbConn> conn = createDbConn(options.driver, errorOut);
+    if (!conn) return 0;
+    if (!conn->open(options, &errorOut)) return 0;
+    dbConnections_.push_back(
+        std::shared_ptr<DbConn>(conn.release()));
+    // 1-based so handle 0 always means "invalid".
+    return static_cast<long long>(dbConnections_.size());
+}
+
+long long Interpreter::dbOpenNamed(const std::string& name,
+                                   std::string& errorOut) {
+    const DatabaseConnection* connection = config_.findConnection(name);
+    if (!connection) {
+        std::string wanted = name.empty() ? config_.database.defaultName : name;
+        errorOut = "connection '" + wanted +
+                   "' is not defined in config.xml (<database><connection/>)";
+        return 0;
+    }
+    DbOptions options;
+    options.driver = connection->driver;
+    options.path = connection->path;
+    options.host = connection->host;
+    options.port = connection->port;
+    options.database = connection->database;
+    options.user = connection->user;
+    options.password = connection->password;
+    options.charset = connection->charset;
+    options.dsn = connection->dsn;
+    options.connectTimeout = connection->connectTimeout;
+    return dbOpen(options, errorOut);
+}
+
+DbConn* Interpreter::dbConn(long long handle) {
+    if (handle < 1 || static_cast<std::size_t>(handle) > dbConnections_.size()) {
+        return NULL;
+    }
+    DbConn* conn = dbConnections_[static_cast<std::size_t>(handle) - 1].get();
+    return (conn && conn->isOpen()) ? conn : NULL;
+}
+
+bool Interpreter::dbClose(long long handle) {
+    DbConn* conn = dbConn(handle);
     if (!conn) return false;
     conn->close();
     return true;
@@ -1349,6 +1375,231 @@ void Interpreter::installSqliteNamespace() {
     addTx("commit", "COMMIT");
     addTx("rollback", "ROLLBACK");
     globals_->define("sqlite", Value::makeNamespace(ns));
+}
+
+void Interpreter::installDbNamespace() {
+    std::shared_ptr<Namespace> ns = std::make_shared<Namespace>();
+    ns->name = "db";
+    auto add = [&](const std::string& name, int arity, NativeFn fn) {
+        std::shared_ptr<NativeFunction> nf = std::make_shared<NativeFunction>();
+        nf->fname = name;
+        nf->fixedArity = arity;
+        nf->fn = fn;
+        ns->members[name] = Value::makeCallable(nf);
+    };
+
+    add("drivers", 0, [](Interpreter&, std::vector<Value>&, const Span&) -> Value {
+        std::vector<std::string> names = availableDbDrivers();
+        std::shared_ptr<std::vector<Value>> array =
+            std::make_shared<std::vector<Value>>();
+        for (std::size_t i = 0; i < names.size(); ++i) {
+            array->push_back(Value::makeString(names[i]));
+        }
+        return Value::makeArray(array);
+    });
+
+    // db.open() | db.open(name) | db.open(dsn [, user [, password]])
+    add("open", -1, [](Interpreter& interp, std::vector<Value>& args,
+                       const Span& span) -> Value {
+        std::string error;
+        long long handle = 0;
+        if (args.empty()) {
+            handle = interp.dbOpenNamed(std::string(), error);
+        } else if (args.size() == 1) {
+            if (args[0].type != Value::Type::String) {
+                interp.runtimeError(span,
+                                    "db.open() expects a string name or DSN");
+            }
+            const std::string& name = *args[0].text;
+            if (name.find(':') == std::string::npos) {
+                // No driver prefix => a connection declared in config.xml.
+                handle = interp.dbOpenNamed(name, error);
+            } else {
+                DbOptions options;
+                if (!parseDbDsn(name, options, error)) {
+                    interp.runtimeError(span, "db.open() failed: " + error);
+                }
+                handle = interp.dbOpen(options, error);
+            }
+        } else {
+            if (args[0].type != Value::Type::String) {
+                interp.runtimeError(span,
+                                    "db.open() expects a string name or DSN");
+            }
+            if (args[1].type != Value::Type::String) {
+                interp.runtimeError(span, "db.open() expects a string user");
+            }
+            if (args.size() > 2 && args[2].type != Value::Type::String) {
+                interp.runtimeError(span, "db.open() expects a string password");
+            }
+            DbOptions options;
+            if (!parseDbDsn(*args[0].text, options, error)) {
+                interp.runtimeError(span, "db.open() failed: " + error);
+            }
+            options.user = *args[1].text;
+            if (args.size() > 2) options.password = *args[2].text;
+            handle = interp.dbOpen(options, error);
+        }
+        if (handle == 0) interp.runtimeError(span, "db.open() failed: " + error);
+        return Value::makeInt(handle);
+    });
+
+    add("driver", 1, [](Interpreter& interp, std::vector<Value>& args,
+                        const Span& span) -> Value {
+        if (args[0].type != Value::Type::Int) {
+            interp.runtimeError(span, "db.driver() expects an integer handle");
+        }
+        DbConn* conn = interp.dbConn(args[0].integer);
+        if (!conn) interp.runtimeError(span, "db.driver() invalid handle");
+        return Value::makeString(conn->driver());
+    });
+
+    add("version", 1, [](Interpreter& interp, std::vector<Value>& args,
+                         const Span& span) -> Value {
+        if (args[0].type != Value::Type::Int) {
+            interp.runtimeError(span, "db.version() expects an integer handle");
+        }
+        DbConn* conn = interp.dbConn(args[0].integer);
+        if (!conn) interp.runtimeError(span, "db.version() invalid handle");
+        return Value::makeString(conn->version());
+    });
+
+    add("close", 1, [](Interpreter& interp, std::vector<Value>& args,
+                       const Span& span) -> Value {
+        if (args[0].type != Value::Type::Int) {
+            interp.runtimeError(span, "db.close() expects an integer handle");
+        }
+        if (!interp.dbClose(args[0].integer)) {
+            interp.runtimeError(span, "db.close() invalid handle");
+        }
+        return Value::makeNil();
+    });
+
+    add("exec", -1, [](Interpreter& interp, std::vector<Value>& args,
+                       const Span& span) -> Value {
+        if (args.size() < 2 || args.size() > 3) {
+            interp.runtimeError(span,
+                                "db.exec(db, sql [, params]) has an invalid signature");
+        }
+        if (args[0].type != Value::Type::Int) {
+            interp.runtimeError(span, "db.exec() expects an integer handle");
+        }
+        if (args[1].type != Value::Type::String) {
+            interp.runtimeError(span, "db.exec() expects a string SQL");
+        }
+        DbConn* conn = interp.dbConn(args[0].integer);
+        if (!conn) interp.runtimeError(span, "db.exec() invalid handle");
+        std::string error;
+        if (args.size() == 3) {
+            if (args[2].type != Value::Type::Array) {
+                interp.runtimeError(span,
+                                    "db.exec() expects an array of parameters");
+            }
+            const std::vector<Value>& values = *args[2].array;
+            std::vector<DbParam> params;
+            params.reserve(values.size());
+            for (std::size_t i = 0; i < values.size(); ++i) {
+                params.push_back(dbParamOf(interp, values[i], span, "db.exec"));
+            }
+            if (!conn->execPrepared(*args[1].text, params, &error)) {
+                interp.runtimeError(span, "db.exec() failed: " + error);
+            }
+        } else if (!conn->exec(*args[1].text, &error)) {
+            interp.runtimeError(span, "db.exec() failed: " + error);
+        }
+        return Value::makeNil();
+    });
+
+    add("query", -1, [](Interpreter& interp, std::vector<Value>& args,
+                        const Span& span) -> Value {
+        if (args.size() < 2 || args.size() > 3) {
+            interp.runtimeError(span,
+                                "db.query(db, sql [, params]) has an invalid signature");
+        }
+        if (args[0].type != Value::Type::Int) {
+            interp.runtimeError(span, "db.query() expects an integer handle");
+        }
+        if (args[1].type != Value::Type::String) {
+            interp.runtimeError(span, "db.query() expects a string SQL");
+        }
+        DbConn* conn = interp.dbConn(args[0].integer);
+        if (!conn) interp.runtimeError(span, "db.query() invalid handle");
+        std::vector<DbParam> params;
+        if (args.size() == 3) {
+            if (args[2].type != Value::Type::Array) {
+                interp.runtimeError(span,
+                                    "db.query() expects an array of parameters");
+            }
+            const std::vector<Value>& values = *args[2].array;
+            params.reserve(values.size());
+            for (std::size_t i = 0; i < values.size(); ++i) {
+                params.push_back(dbParamOf(interp, values[i], span, "db.query"));
+            }
+        }
+        DbResult result;
+        std::string error;
+        if (!conn->queryPrepared(*args[1].text, params, result, error)) {
+            interp.runtimeError(span, "db.query() failed: " + error);
+        }
+        // Result shape: first row is the column header, the rest are data rows.
+        std::shared_ptr<std::vector<Value>> out = std::make_shared<std::vector<Value>>();
+        std::shared_ptr<std::vector<Value>> headerRow = std::make_shared<std::vector<Value>>();
+        for (std::size_t i = 0; i < result.header.size(); ++i) {
+            headerRow->push_back(Value::makeString(result.header[i]));
+        }
+        out->push_back(Value::makeArray(headerRow));
+        for (std::size_t r = 0; r < result.rows.size(); ++r) {
+            std::shared_ptr<std::vector<Value>> row = std::make_shared<std::vector<Value>>();
+            for (std::size_t c = 0; c < result.rows[r].values.size(); ++c) {
+                row->push_back(Value::makeString(result.rows[r].values[c]));
+            }
+            out->push_back(Value::makeArray(row));
+        }
+        return Value::makeArray(out);
+    });
+
+    add("lastId", 1, [](Interpreter& interp, std::vector<Value>& args,
+                        const Span& span) -> Value {
+        if (args[0].type != Value::Type::Int) {
+            interp.runtimeError(span, "db.lastId() expects an integer handle");
+        }
+        DbConn* conn = interp.dbConn(args[0].integer);
+        if (!conn) interp.runtimeError(span, "db.lastId() invalid handle");
+        return Value::makeInt(conn->lastInsertId());
+    });
+
+    add("changes", 1, [](Interpreter& interp, std::vector<Value>& args,
+                         const Span& span) -> Value {
+        if (args[0].type != Value::Type::Int) {
+            interp.runtimeError(span, "db.changes() expects an integer handle");
+        }
+        DbConn* conn = interp.dbConn(args[0].integer);
+        if (!conn) interp.runtimeError(span, "db.changes() invalid handle");
+        return Value::makeInt(conn->changes());
+    });
+
+    auto addTx = [&](const char* name, const char* sql) {
+        add(name, 1, [name, sql](Interpreter& interp, std::vector<Value>& args,
+                                 const Span& span) -> Value {
+            std::string fname = std::string("db.") + name;
+            if (args[0].type != Value::Type::Int) {
+                interp.runtimeError(span,
+                                    fname + "() expects an integer handle");
+            }
+            DbConn* conn = interp.dbConn(args[0].integer);
+            if (!conn) interp.runtimeError(span, fname + "() invalid handle");
+            std::string error;
+            if (!conn->exec(sql, &error)) {
+                interp.runtimeError(span, fname + "() failed: " + error);
+            }
+            return Value::makeNil();
+        });
+    };
+    addTx("begin", "BEGIN");
+    addTx("commit", "COMMIT");
+    addTx("rollback", "ROLLBACK");
+
+    globals_->define("db", Value::makeNamespace(ns));
 }
 
 void Interpreter::defineNative(const std::string& name, int arity, NativeFn fn) {

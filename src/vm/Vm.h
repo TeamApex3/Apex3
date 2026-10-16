@@ -247,7 +247,7 @@ class Vm {
 public:
     Vm(const Source& source, Diagnostics& diagnostics, std::ostream& out,
        const ImportResolver& importResolver = ImportResolver(),
-       const RequestData* request = NULL);
+       const RequestData* request = NULL, const Config* config = NULL);
     ~Vm();
 
     bool executeStatement(const Stmt* stmt);
@@ -304,6 +304,17 @@ public:
     long long sqliteOpen(const std::string& path, std::string& errorOut);
     SqliteConn* sqliteConn(long long handle);
     bool sqliteClose(long long handle);
+
+    // PDO-style `db` registry (shared with the sqlite namespace above).
+    long long dbOpen(const DbOptions& options, std::string& errorOut);
+    long long dbOpenNamed(const std::string& name, std::string& errorOut);
+    DbConn* dbConn(long long handle);
+    bool dbClose(long long handle);
+
+    // Session configuration used by the Renderer when it flushes the cookie.
+    const SessionSettings& sessionSettings() const { return sessionSettings_; }
+    const std::string& sessionSecret() const { return sessionSecret_; }
+    const Config& config() const { return config_; }
 
 private:
     friend class Compiler;
@@ -376,7 +387,11 @@ private:
     RequestData request_;
     int responseStatus_ = 200;
     std::vector<std::pair<std::string, std::string> > responseHeaders_;
-    std::vector<std::shared_ptr<SqliteConn> > sqliteConnections_;
+    std::vector<std::shared_ptr<DbConn> > dbConnections_;
+
+    Config config_;
+    SessionSettings sessionSettings_;
+    std::string sessionSecret_;
 
     Compiler* compiler_ = nullptr;
 };
