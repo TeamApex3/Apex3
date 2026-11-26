@@ -47,9 +47,10 @@ A server-side and **live** programming language and runtime embedded in HTML. Si
 - **`apex3 test`:** ✅ in-process runner for `*.test.apex3` files with `test.eq/ok/no/fail` assertions (both engines, no `std::system`) — `tests/apex3/`
 - **Language control flow:** ✅ `for (let x of arr)` and `switch`/`case`/`default` with `break`/`continue`, desugared in the parser so both engines stay identical — `examples/control-flow.apex3`
 - **Phase 35–38 — Canonical + live essentials:** ✅ 321 canonical `konu.eylem` addresses across 39 namespaces (legacy aliases and classic globals still work; every global now has a canonical address), `defer` frame-exit cleanup, `ws.on/emit/off` message events with a live `ws.apex3` frame hook, file-backed `cache.save/load`, live-system helpers (`qs.*`, `url.*`, `req.*` proxy metadata, `log.time*`, `net.json`, `cache.incr/expire`) — full reference: [docs/api-reference.md](docs/api-reference.md)
-- **Phase 40 — Sıralı eğitim seti:** ✅ 13 ders + plan (`docs/egitim/`), **321 kanonik adresin tamamı** sırayla ve alıştırmalarla öğretiliyor; yalnızca `.md` dosyaları, `apex3 help` içine girmez — [docs/egitim/00-egitim-plan.md](docs/egitim/00-egitim-plan.md)
+- **Phase 40 — Sıralı eğitim seti:** ✅ 13 ders + plan (`docs/egitim/`), ilk **321 kanonik adres** sırayla ve alıştırmalarla öğretiliyor; yalnızca `.md` dosyaları, `apex3 help` içine girmez — [docs/egitim/00-egitim-plan.md](docs/egitim/00-egitim-plan.md)
+- **Phase 42 — Operators + `konu.eylem` expansion:** ✅ 359 canonical addresses across 40 namespaces, including `regex.*`, AES-GCM/PBKDF2, URL/path/JSON helpers, safe file writes, DB upsert/count/exists and request/response utilities; both engines register and test every address — [docs/api-reference.md](docs/api-reference.md)
 
-**316 unit tests, 0 errors** (win64 **and POSIX/MSYS2 verified**; Linux + Windows CI via GitHub Actions); engine parity (VM ≡ tree) included.
+**341 unit tests, 0 errors** (win64, win32 **and POSIX/MSYS2 verified**; Linux + Windows CI via GitHub Actions); engine parity (VM ≡ tree) included.
 
 Details: [docs/roadmap.md](docs/roadmap.md), [docs/language.md](docs/language.md), [docs/database.md](docs/database.md), [docs/packages.md](docs/packages.md).
 
@@ -110,7 +111,7 @@ extra CMake option needed:
 ```sh
 cmake -S . -B build-linux -DCMAKE_BUILD_TYPE=Release
 cmake --build build-linux -j"$(nproc)"
-./build-linux/bin/apex3_tests        # 316 tests, 0 errors
+./build-linux/bin/apex3_tests        # 341 tests, 0 errors
 ./build-linux/bin/apex3 help
 ```
 

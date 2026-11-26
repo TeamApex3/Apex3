@@ -576,7 +576,44 @@ subset of `config.xml` as `[key,value]` pairs (secrets are omitted).
 `crypto.check(key,msg,sig)` verifies it in constant time (`crypto.verify` is
 already the password-hash verifier). See `examples/modern-api.apex3`.
 
-### 5.8 Security examples
+### 5.8 Extended `konu.eylem` helpers
+
+Phase 42 adds 38 canonical-only addresses; both engines register and test all
+of them. The authoritative signatures are in [api-reference.md](api-reference.md).
+
+```apex3
+io.write(json.pretty('{"a":1}'));                  // indented JSON text
+io.write(json.write(json.clone([1,[2]])));        // deep copy
+io.write(path.relative(path.abs('a'), path.abs('a/b')));
+io.write(conv.str(path.isAbs('a')) + path.sep());
+io.write(url.join('https://example.test/a/', 'b'));
+io.write(url.encodeQuery([['a', 'x y'], ['b', 'c+d']]));
+io.write(conv.str(mail.validate('a@example.test')));
+io.write(i18n.locale() + conv.str(i18n.has('missing')));
+io.write(regex.replace('a1b2', '[0-9]', 'X'));
+io.write(json.write(regex.split('a,b;c', '[,;]')));
+io.write(conv.str(regex.test('abc123', '[0-9]+')));
+io.write(conv.str(test.contains('abcdef', 'cd')));
+fn boom() { throw 'x'; }
+fn make() { return 'value'; }
+io.write(conv.str(test.throws(boom)));
+io.write(cache.remember('key', 60, make));
+io.write(conv.str(arr.min([3,1,2])) + conv.str(arr.max([3,1,2])));
+```
+
+`regex.match` returns capture groups (or nil), while `regex.replace` and
+`regex.split` return text and an array respectively. `cache.remember` returns
+the cached value as a string. Mixed `arr.sortBy` / `arr.min` / `arr.max` keys
+use a deterministic type order (numbers, strings, other). `req.accepts`
+honors `q=0`. `res.file` and `res.download` accept only safe relative paths
+and sanitize the download filename. `fs.safeWrite` accepts only safe relative paths;
+`res.file`, `res.download`, `req.accepts`, `req.isJson`, `ws.disconnect`,
+`upload.meta` and `db.count/exists/upsert` are server-side helpers.
+`crypto.pbkdf2` is always available; `crypto.aesEncrypt` / `crypto.aesDecrypt`
+require `APEX3_WITH_TLS` and use a random 12-byte IV with a 16-byte tag.
+`cron.once` accepts `ms`, `500ms`, `5s`, `1m` and `1h` intervals.
+
+### 5.9 Security examples
 
 `examples/security.apex3` shows a CSRF-protected form; `apex3 examples security`
 prints it from the embedded binary. It requires `<security csrf="on"/>` in

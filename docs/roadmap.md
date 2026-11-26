@@ -776,6 +776,27 @@ Shared algorithms live in `common/UrlUtils.h`, `common/RequestUtils.h`,
   added for every operator group and regression. 332 unit tests pass on all
   three targets.
 
+## Phase 42 — `konu.eylem` API expansion  ✅
+
+- ✅ 38 canonical-only addresses were added; the registry now advertises
+  **359 unique addresses across 40 namespaces**. `ApiNames.cpp` remains the
+  single source, so `apex3 help api`, lint hints and the dual-engine invariant
+  test all see the same names.
+- ✅ New helpers: `json.pretty/clone`, `path.abs/isAbs/relative/sep`,
+  `url.join/encodeQuery`, `mail.validate`, `cron.once`, `i18n.has/locale`,
+  `test.contains/throws`, `regex.test/match/replace/split`, `cache.remember`,
+  `res.file/download`, `req.accepts/isJson`, `fs.safeWrite`, `db.count/exists/upsert`,
+  `arr.sortBy/uniqueBy/min/max`, `ws.roomClients/disconnect`,
+  `crypto.pbkdf2/aesEncrypt/aesDecrypt`, `tpl.render` and `upload.meta`.
+- ✅ Shared helpers in `common/ApiExtraUtils.h` and `common/CryptoExtra.h` keep
+  both engines byte-identical. `db.upsert` validates SQL identifiers, AES-GCM
+  uses a random 12-byte IV plus a 16-byte tag, and `fs.safeWrite` accepts only
+  safe relative paths. Callback errors now unwind cleanly in the VM so
+  `test.throws()` and similar native callbacks leave the stack consistent.
+- ✅ 9 new exact-output dual-engine parity tests; **341 unit tests pass** on
+  win64, win32 and POSIX/MSYS2, and both script-level suites pass in VM and
+  tree modes.
+
 ## Planned — Database system (decisions)
 
 Direction agreed after the system-driver fix: make driver *selection* smarter
