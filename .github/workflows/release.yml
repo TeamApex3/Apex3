@@ -1,0 +1,147 @@
+name: Release
+
+on:
+  push:
+    tags: [ 'v*' ]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Existing tag to publish (for example v0.1.0)'
+        required: true
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  windows64:
+    name: Windows x64 assets
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: msys2 {0}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: msys2/setup-msys2@v2
+        with:
+          msystem: UCRT64
+          update: true
+          install: >-
+            mingw-w64-ucrt-x86_64-gcc
+            mingw-w64-ucrt-x86_64-cmake
+            mingw-w64-ucrt-x86_64-ninja
+            mingw-w64-ucrt-x86_64-openssl
+      - name: Configure
+        run: cmake -S . -B build64 -G Ninja -DCMAKE_BUILD_TYPE=Release
+      - name: Build
+        run: cmake --build build64 -j 2
+      - name: Unit tests
+        run: ctest --test-dir build64 --output-on-failure
+      - name: Template tests (both engines)
+        run: |
+          ./build64/bin/apex3.exe test tests/apex3
+          ./build64/bin/apex3.exe test tests/apex3 --tree
+      - name: Build installer
+        run: powershell.exe -NoProfile -ExecutionPolicy Bypass -File installer/build-installer.ps1 -Arch win64 -Build64Dir build64
+      - name: Pack official hello package
+        run: ./build64/bin/apackage.exe pack packages/official/hello dist/apex3-hello-0.1.0.apackage
+      - uses: actions/upload-artifact@v4
+        with:
+          name: assets-win64
+          path: dist/*
+          if-no-files-found: error
+
+  windows32:
+    name: Windows x86 assets
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: msys2 {0}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: msys2/setup-msys2@v2
+        with:
+          msystem: MINGW32
+          update: true
+          install: >-
+            mingw-w64-i686-gcc
+            mingw-w64-i686-cmake
+            mingw-w64-i686-ninja
+            mingw-w64-i686-openssl
+      - name: Configure
+        run: cmake -S . -B build32 -G Ninja -DCMAKE_BUILD_TYPE=Release
+      - name: Build
+        run: cmake --build build32 -j 2
+      - name: Unit tests
+        run: ctest --test-dir build32 --output-on-failure
+      - name: Template tests (both engines)
+        run: |
+          ./build32/bin/apex3.exe test tests/apex3
+          ./build32/bin/apex3.exe test tests/apex3 --tree
+      - name: Build installer
+        run: powershell.exe -NoProfile -ExecutionPolicy Bypass -File installer/build-installer.ps1 -Arch win32 -BuildDir build32
+      - uses: actions/upload-artifact@v4
+        with:
+          name: assets-win32
+          path: dist/*
+          if-no-files-found: error
+
+  posix:
+    name: Linux x64 assets
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y cmake ninja-build libssl-dev
+      - name: Configure
+        run: cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
+      - name: Build
+        run: cmake --build build -j 2
+      - name: Unit tests
+        run: ctest --test-dir build --output-on-failure
+      - name: Template tests (both engines)
+        run: |
+          ./build/bin/apex3 test tests/apex3
+          ./build/bin/apex3 test tests/apex3 --tree
+      - name: Build Linux package
+        run: sh installer/build-linux.sh -BuildDir build
+      - uses: actions/upload-artifact@v4
+        with:
+          name: assets-linux
+          path: dist/*
+          if-no-files-found: error
+
+  publish:
+    name: Publish GitHub Release
+    needs: [ windows64, windows32, posix ]
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+      RELEASE_TAG: ${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref_name }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+      - name: Generate registry index and SHA256SUMS
+        shell: pwsh
+        run: |
+          pwsh -NoProfile -File installer/build-release-index.ps1 `
+            -DistDir dist -Repo "$env:GITHUB_REPOSITORY" -Tag "$env:RELEASE_TAG"
+      - name: Create or update release
+        shell: pwsh
+        run: |
+          $tag = $env:RELEASE_TAG
+          $assets = @(Get-ChildItem -LiteralPath dist -File | ForEach-Object { $_.FullName })
+          gh release view $tag 2>$null | Out-Null
+          if ($LASTEXITCODE -eq 0) {
+            gh release upload $tag $assets --clobber
+          } else {
+            gh release create $tag $assets --title "Apex3 $tag" --generate-notes
+          }

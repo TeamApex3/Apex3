@@ -1,0 +1,7 @@
+// @Apex3/hello — official registry smoke-test package.
+// Install with: apex3 -i @Apex3/hello
+// Then import with: import '@Apex3/hello';
+
+fn greet(name) {
+    return 'Merhaba, ' + name + '!';
+}

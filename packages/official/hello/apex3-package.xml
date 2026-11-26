@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<package name="@Apex3/hello" version="0.1.0">
+  <description>Official smoke-test package for registry installs.</description>
+  <author>Apex3 Project</author>
+  <license>MIT</license>
+</package>
