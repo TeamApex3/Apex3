@@ -71,6 +71,47 @@ APX_TEST(config_load) {
     APX_CHECK_EQ(config.packages.installDir, std::string("vendor"));
 }
 
+APX_TEST(config_registry_from_environment) {
+    const char* registryVar = "APEX3_REGISTRY_URL";
+    const char* previous = std::getenv(registryVar);
+    const std::string saved = previous == NULL ? std::string() : std::string(previous);
+
+    setTestEnv(registryVar,
+               "https://github.com/acme/apex3/releases/latest/download/index.xml");
+    Config config = Config::defaults();
+    APX_CHECK_EQ(config.packages.registries.size(), static_cast<std::size_t>(1));
+    APX_CHECK_EQ(config.packages.registries[0],
+                 std::string("https://github.com/acme/apex3/releases/latest/download/index.xml"));
+
+    std::string error;
+    Config loaded = Config::defaults();
+    APX_CHECK(loaded.loadString(
+        "<config><packages>"
+        "<registry url=\"https://example.com/index.xml\"/>"
+        "</packages></config>", error));
+    APX_CHECK_EQ(loaded.packages.registries.size(), static_cast<std::size_t>(2));
+    APX_CHECK_EQ(loaded.packages.registries[0],
+                 std::string("https://example.com/index.xml"));
+    APX_CHECK_EQ(loaded.packages.registries[1],
+                 std::string("https://github.com/acme/apex3/releases/latest/download/index.xml"));
+
+    setTestEnv("APEX3_TEST_CACHE", "cache-root");
+    Config paths = Config::defaults();
+    APX_CHECK(paths.loadString(
+        "<config><packages>"
+        "<cache-dir>${ENV:APEX3_TEST_CACHE}/cache</cache-dir>"
+        "</packages></config>", error));
+    APX_CHECK_EQ(paths.packages.cacheDir, std::string("cache-root/cache"));
+
+    Config broken = Config::defaults();
+    APX_CHECK(!broken.loadString("<not-config/>", error));
+    APX_CHECK_EQ(broken.packages.registries.size(), static_cast<std::size_t>(1));
+
+    setTestEnv("APEX3_TEST_CACHE", "");
+    if (saved.empty()) setTestEnv(registryVar, "");
+    else setTestEnv(registryVar, saved.c_str());
+}
+
 APX_TEST(config_wrong_root_fails) {
     Config config = Config::defaults();
     std::string error;

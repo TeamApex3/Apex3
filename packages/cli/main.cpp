@@ -148,6 +148,7 @@ void printUsage(std::ostream& out) {
     out << "Global options:\n";
     out << "  -g, --global        Operate on the global package store\n";
     out << "  -c, --config <path> Use a specific config.xml\n";
+    out << "  --registry <url>    Use this index.xml instead of configured registries\n";
     out << "  --vm                Force the bytecode VM engine\n";
     out << "  --tree              Force the tree-walking interpreter\n";
     out << "  --json              JSON output for `audit`\n";
@@ -1764,6 +1765,7 @@ int main(int argc, char** argv) {
     std::vector<std::string> extraArgs;
     std::string tlsCert;
     std::string tlsKey;
+    std::string registryUrl;
     std::string initTemplate = "minimal";
     std::string initName;
     bool fmtWrite = false;
@@ -1813,6 +1815,14 @@ int main(int argc, char** argv) {
             }
             configPath = args[++i];
             configGiven = true;
+            continue;
+        }
+        if (arg == "--registry") {
+            if (!hasNext) {
+                std::cerr << "apex3: --registry requires a URL\n";
+                return 1;
+            }
+            registryUrl = args[++i];
             continue;
         }
         if (arg == "--tls-cert") {
@@ -1911,6 +1921,11 @@ int main(int argc, char** argv) {
         }
         std::cerr << "apex3: warning: " << configError << " (using defaults)\n";
         foundPath.clear();
+    }
+    if (!registryUrl.empty()) {
+        // An explicit registry replaces config/env entries: production can pin
+        // a single signed release index without touching config.xml.
+        config.packages.registries.assign(1, registryUrl);
     }
 
     if (command == "db") return cmdDb(config, arg1, arg2);

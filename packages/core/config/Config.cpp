@@ -1,5 +1,6 @@
 #include "config/Config.h"
 
+#include <algorithm>
 #include <cstdlib>
 #include <fstream>
 #include <sstream>
@@ -64,6 +65,49 @@ std::vector<std::string> splitList(const std::string& value) {
     return out;
 }
 
+// Package registries can also come from the environment. This keeps production
+// deployments free of config.xml edits: point APEX3_REGISTRY_URL (or the
+// comma-separated APEX3_REGISTRY_URLS) at a static index.xml, usually a GitHub
+// Release asset, and `apex3 -i <name>` works with no project configuration.
+void addEnvRegistries(const char* name, Config& config) {
+    const char* value = std::getenv(name);
+    if (value == NULL || value[0] == '\0') return;
+    std::vector<std::string> urls = splitList(value);
+    for (std::size_t i = 0; i < urls.size(); ++i) {
+        if (std::find(config.packages.registries.begin(),
+                      config.packages.registries.end(), urls[i]) ==
+            config.packages.registries.end()) {
+            config.packages.registries.push_back(urls[i]);
+        }
+    }
+}
+
+void removeEnvRegistries(const char* name, Config& config) {
+    const char* value = std::getenv(name);
+    if (value == NULL || value[0] == '\0') return;
+    std::vector<std::string> urls = splitList(value);
+    for (std::size_t i = 0; i < urls.size(); ++i) {
+        config.packages.registries.erase(
+            std::remove(config.packages.registries.begin(),
+                        config.packages.registries.end(), urls[i]),
+            config.packages.registries.end());
+    }
+}
+
+void applyPackageEnvironment(Config& config) {
+    config.packages.installDir = fs::expandEnv(config.packages.installDir);
+    config.packages.cacheDir = fs::expandEnv(config.packages.cacheDir);
+    addEnvRegistries("APEX3_REGISTRY_URL", config);
+    addEnvRegistries("APEX3_REGISTRY_URLS", config);
+}
+
+// Config::defaults() already applied the environment. Before reading an XML
+// config, drop those entries so explicitly configured registries come first.
+void resetRegistryEnvironment(Config& config) {
+    removeEnvRegistries("APEX3_REGISTRY_URL", config);
+    removeEnvRegistries("APEX3_REGISTRY_URLS", config);
+}
+
 // Reads the FIRST line of a file (used by password-file). Surrounding
 // whitespace is trimmed; anything after the line break is ignored. Empty when
 // the file is missing or blank.
@@ -88,15 +132,23 @@ Config Config::defaults() {
     Config config;
     config.extensions.push_back(".apex3");
     config.extensions.push_back(".apx3");
+    applyPackageEnvironment(config);
     return config;
 }
 
 bool Config::loadString(const std::string& text, std::string& error) {
+    resetRegistryEnvironment(*this);
+    // Restore env registries on every exit path; a malformed config must not
+    // silently disable APEX3_REGISTRY_URL when the CLI falls back to defaults.
     XmlNode root;
-    if (!XmlParser::parse(text, root, error)) return false;
+    if (!XmlParser::parse(text, root, error)) {
+        applyPackageEnvironment(*this);
+        return false;
+    }
 
     if (root.name != "config" && root.name != "apex3") {
         error = "config.xml: beklenen kok eleman <config>, bulunan <" + root.name + ">";
+        applyPackageEnvironment(*this);
         return false;
     }
 
@@ -477,6 +529,7 @@ bool Config::loadString(const std::string& text, std::string& error) {
         }
     }
 
+    applyPackageEnvironment(*this);
     return true;
 }
 
