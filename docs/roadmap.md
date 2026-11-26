@@ -546,7 +546,7 @@ file/process wrappers. `src/` generally has `windows.h` only behind
   engines with byte-identical error text; canonical names in `ApiNames.cpp`.
 - ✅ Runnable example tests in `tests/apex3/`; docs in `docs/language.md` §8.9.
 
-## Phase 26 — Language Features  (partially done)
+## Phase 26 — Language Features  ✅
 
 - New capabilities for template syntax and standard library; every feature
   ships with spec (`docs/language.md`), test, and example.
@@ -579,8 +579,8 @@ file/process wrappers. `src/` generally has `windows.h` only behind
   for scripts. Error pages use `data-apex3-action` instead of `javascript:` URLs.
 - **CSRF**: canonical `csrf.token()` / `csrf.verify()` in both engines with
   session-bound random tokens and constant-time verification. HMAC helpers,
-  request-field lookup, and legacy `csrf.token()` / `csrf.verify()` /
-  `security.csrf*()` aliases. `examples/security.apex3` and
+  request-field lookup, and legacy `csrf_token()` / `csrf_verify()` /
+  `security.csrfToken()` / `security.csrfVerify()` aliases. `examples/security.apex3` and
   `docs/security.md` document the form pattern.
 - **Live socket**: Host/rate gates before upgrade; exact `/__apex3_live`,
   WebSocket v13, valid key, `Origin` policy (`self`/list/`*`), HMAC `token`,
@@ -593,6 +593,15 @@ file/process wrappers. `src/` generally has `windows.h` only behind
   CSP, CSRF, WebSocket and process controls.
 - `test_security.cpp` adds 12 tests; embedded-doc test covers `security.md`
   and the new example. win64 and POSIX/MSYS2 stay byte-compatible.
+- **Follow-up hardening**: SMTP headers reject CR/LF and other control bytes,
+  bodies are dot-stuffed, STARTTLS + `AUTH PLAIN` use configured credentials
+  (env/file/inline) and never send them in cleartext. Cache TTL snapshots no
+  longer resurrect expired entries as permanent ones, `min:`/`max:` bounds
+  reject negative/malformed arguments, `cron.every` caps intervals at one day,
+  POSIX process runs interleave stdin with stdout/stderr draining to avoid pipe
+  deadlocks, and server-side sessions have TTL/idle refresh plus a hard entry
+  cap. The public `apex3_execute()` C ABI runs a script and returns output/
+  diagnostics without exceptions crossing the boundary.
 
 ## Phase 28 — Form / AJAX  ✅
 
@@ -655,7 +664,7 @@ file/process wrappers. `src/` generally has `windows.h` only behind
   optional and dependency-free. Tree engine also exposes the VM's `Error`/
   `TypeError`/`RangeError` factories, `net.*` and `vm.*` (with `vm.gc() = 0`).
   CORS config parsing, `OPTIONS` preflight and PUT/DELETE/PATCH template routes
-  were added; 300 unit tests pass on win64 and POSIX/MSYS2.
+  were added; 327 unit tests pass on win64, win32 and POSIX/MSYS2.
 
 ## Phase 35 — Canonical API infrastructure  ✅
 
@@ -729,7 +738,7 @@ Shared algorithms live in `common/UrlUtils.h`, `common/RequestUtils.h`,
   with signature, Turkish purpose and legacy alias. Current registry:
   **321 unique addresses across 39 namespaces** (173 mapping rows, 172 real
   legacy names — including the classic globals, which remain registered unchanged);
-  316 unit tests pass.
+  327 unit tests pass.
 - ✅ Phase 39 — canonical homes for the remaining globals: `io.write`,
   `conv.str/int/len`, `err.make/type/range`, `req.files`, `sessions.touch`,
   `sessions.flashSet/flashGet` are implemented in both engines with byte-identical
@@ -827,7 +836,7 @@ and tighten the contract; do not add more bundled drivers.
   find/some/every`) and callback return values from native methods (`Vm::callExternal`)
   are added with exact-output parity tests. `apex3 test` + `test.*` assertions
   are covered by parity tests. `for..of` / `switch` add lexer, parser and
-  exact-output parity tests; 300 unit tests pass on win64 and POSIX/MSYS2.
+  exact-output parity tests; 327 unit tests pass on win64, win32 and POSIX/MSYS2.
 
 ## Limitations / Notes
 - MinGW GCC 16.2.0 (32-bit): C++14 target, no `std::filesystem`.

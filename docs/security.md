@@ -122,10 +122,26 @@ engines (VM and tree walker) and in the canonical `konu.eylem` form:
 CSRF verification is opt-in at the call site: Apex3 does not silently reject
 mutable methods, because existing applications may use other defenses. Always
 call `csrf.verify()` in `POST`/`PUT`/`PATCH`/`DELETE` handlers. Legacy names
-`csrf.token()`, `csrf.verify()`, `csrf.token()` and
-`csrf.verify()` remain aliases.
+`security.csrfToken()`, `security.csrfVerify()`, `csrf_token()` and
+`csrf_verify()` remain aliases.
 
-## 5. Live-reload WebSocket
+## 5. Outbound mail
+
+`<mail>` supports SMTP delivery with credentials when a host is configured:
+
+```xml
+<mail host="smtp.example.com" port="587" user="bot@example.com"
+      password-env="APEX3_SMTP_PASSWORD" tls="starttls"/>
+```
+
+Use `password-env`, `password-file` (first line of the file) or inline
+`password` in that order of precedence. TLS is on by default (`starttls`);
+`AUTH PLAIN` is refused on a cleartext connection. Header values are rejected
+when they contain CR/LF or other control characters, and message bodies are
+dot-stuffed so a line cannot terminate SMTP `DATA` early. With no host,
+`mail.send()` writes to the configured spool `file` instead.
+
+## 6. Live-reload WebSocket
 
 `/__apex3_live` is the only WebSocket endpoint. Before sending `101`, the server
 requires:
@@ -144,7 +160,7 @@ to `min(max-body, 64 KiB)`; fragmented, unmasked and oversized control frames
 are closed. The `101` upgrade is recorded in the access log, with the `token`
 query value replaced by `REDACTED` so the HMAC never lands in log files.
 
-## 6. Child processes
+## 7. Child processes
 
 Process creation is governed by `<security exec="off|argv|shell" allow="..."
 exec-timeout="..." exec-max-output="..."/>`. `off` is the default for
@@ -164,7 +180,7 @@ exec-timeout="..." exec-max-output="..."/>`. `off` is the default for
 aliases. See [language.md](language.md#53-safe-process-execution) and
 `examples/process.apex3`.
 
-## 7. Audit report
+## 8. Audit report
 
 ```powershell
 apex3 audit              # human-readable report
@@ -178,7 +194,7 @@ mode, CSRF, request bounds, read timeout, WebSocket origin/token policy,
 session cookie `Secure` flag, process policy/environment/kill-tree/logging and
 plaintext database credentials.
 
-## 8. Platform notes
+## 9. Platform notes
 
 Windows uses Win32 Job Objects and anonymous pipes; POSIX uses process groups,
 `fork`/`execvp` and `poll()`. Both platforms share the same parser, policy
@@ -187,7 +203,7 @@ includes this document (`apex3 help security`), `examples/security.apex3`
 (`apex3 examples security`) and `examples/modern-api.apex3`
 (`apex3 examples modern-api`).
 
-## 9. Crypto helpers available to templates
+## 10. Crypto helpers available to templates
 
 `crypto.sha256(s)`, `crypto.hmac(k, m)`, `crypto.random(n)`, `crypto.eq(a, b)`,
 `enc.b64(s)` and `enc.unb64(s)` expose the primitives used internally for

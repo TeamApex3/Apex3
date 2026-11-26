@@ -69,16 +69,16 @@ Toolchain via MSYS2; for both architectures:
 ```powershell
 # win64 (default)
 cmake -S . -B build64 -G Ninja -DCMAKE_BUILD_TYPE=Release `
-  -DCMAKE_C_COMPILER=D:/PROJELER/tools/msys64/ucrt64/bin/gcc.exe `
-  -DCMAKE_CXX_COMPILER=D:/PROJELER/tools/msys64/ucrt64/bin/g++.exe `
-  -DCMAKE_MAKE_PROGRAM=D:/PROJELER/tools/msys64/ucrt64/bin/ninja.exe
+  -DCMAKE_C_COMPILER=D:/Tools/msys64/ucrt64/bin/gcc.exe `
+  -DCMAKE_CXX_COMPILER=D:/Tools/msys64/ucrt64/bin/g++.exe `
+  -DCMAKE_MAKE_PROGRAM=D:/Tools/msys64/ucrt64/bin/ninja.exe
 cmake --build build64
 
 # win32
 cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release `
-  -DCMAKE_C_COMPILER=D:/PROJELER/tools/msys64/mingw32/bin/gcc.exe `
-  -DCMAKE_CXX_COMPILER=D:/PROJELER/tools/msys64/mingw32/bin/g++.exe `
-  -DCMAKE_MAKE_PROGRAM=D:/PROJELER/tools/msys64/ucrt64/bin/ninja.exe
+  -DCMAKE_C_COMPILER=D:/Tools/msys64/mingw32/bin/gcc.exe `
+  -DCMAKE_CXX_COMPILER=D:/Tools/msys64/mingw32/bin/g++.exe `
+  -DCMAKE_MAKE_PROGRAM=D:/Tools/msys64/ucrt64/bin/ninja.exe
 cmake --build build
 ```
 
