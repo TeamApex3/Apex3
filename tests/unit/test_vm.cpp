@@ -1809,3 +1809,235 @@ APX_TEST(vm_parity_log_timers_and_net_json_registration) {
     checkParity("net.json();");
     checkParity("net.json(1);");
 }
+
+APX_TEST(vm_parity_phase42_json_path_url_mail) {
+    checkProgram(
+        "io.write(json.pretty('{\"a\":1,\"b\":[1,2]}'));"
+        "let a = json.read('[[\"x\",1]]');"
+        "io.write(conv.str(json.write(json.clone(a)) == json.write(a)));"
+        "io.write(conv.str(path.isAbs('a') == false));"
+        "io.write(conv.str(conv.len(path.abs('a')) > 0));"
+        "io.write(path.relative('/a/b', '/a/c'));"
+        "io.write(conv.str(conv.len(path.sep()) == 1));"
+        "io.write(url.join('http://x/a/b', '../c'));"
+        "io.write(url.encodeQuery([['a', 'x y'], ['b', '+']]));"
+        "io.write(conv.str(mail.validate('a@b.com')));"
+        "io.write(conv.str(mail.validate('nope')));",
+        "{\n  \"a\": 1,\n  \"b\": [\n    1,\n    2\n  ]\n}"
+        "truetruetrue../ctruehttp://x/ca=x+y&b=%2Btruefalse");
+}
+
+APX_TEST(vm_parity_phase42_cron_i18n_test_regex_cache) {
+    checkProgram(
+        "fn noop() { }"
+        "fn cached() { return 'cached'; }"
+        "io.write(conv.str(cron.once('1h', noop) >= 0));"
+        "io.write(i18n.locale());"
+        "io.write(conv.str(i18n.has('__missing_phase42__') == false));"
+        "io.write(conv.str(test.contains('abcdef', 'cd')));"
+        "io.write(conv.str(test.contains([1, 2], 2)));"
+        "fn boom() { throw 'x'; }"
+        "io.write(conv.str(test.throws(boom)));"
+        "fn calm() { return 1; }"
+        "io.write(conv.str(test.throws(calm) == false));"
+        "io.write(conv.str(regex.test('abc123', '[0-9]+')));"
+        "io.write(json.write(regex.match('a1 b2', '[0-9]+')));"
+        "io.write(regex.replace('a1b2', '[0-9]', 'X'));"
+        "io.write(json.write(regex.split('a,b;c', '[,;]')));"
+        "cache.del('phase42');"
+        "io.write(cache.remember('phase42', 0, cached));"
+        "io.write(cache.get('phase42'));"
+        "cache.del('phase42');",
+        "trueentruetruetruetruetruetrue"
+        "[\"1\"]aXbX[\"a\",\"b\",\"c\"]cachedcached");
+}
+
+APX_TEST(vm_parity_phase42_res_req_fs_safe_write) {
+    const std::string file = "apex3_phase42_res.txt";
+    const std::string safe = "apex3_phase42_safe.txt";
+    std::remove(file.c_str());
+    std::remove(safe.c_str());
+    checkProgram(
+        "fs.write('" + file + "', 'DATA');"
+        "res.file('" + file + "');"
+        "res.download('" + file + "', 'named.txt');"
+        "io.write(conv.str(fs.safeWrite('" + safe + "', 'S')));"
+        "io.write(fs.read('" + safe + "'));"
+        "io.write(conv.str(fs.safeWrite('../phase42_escape.txt', 'X') == false));",
+        "DATADATAtrueStrue");
+    std::remove(file.c_str());
+    std::remove(safe.c_str());
+
+    RequestData request;
+    request.headers.push_back(
+        std::make_pair("Accept", "application/json, text/plain;q=0.9"));
+    request.headers.push_back(
+        std::make_pair("Content-Type", "application/json; charset=utf-8"));
+    checkProgramWithRequest(
+        "io.write(conv.str(req.accepts('application/json')));"
+        "io.write(conv.str(req.accepts('text/html')));"
+        "io.write(conv.str(req.isJson()));",
+        "truefalsetrue", request);
+}
+
+APX_TEST(vm_parity_phase42_db_count_exists_upsert) {
+    const std::string file = "apex3_phase42_db.db";
+    const std::string code =
+        "let c = db.open('sqlite:" + file + "');"
+        "db.exec(c, 'CREATE TABLE t (id INTEGER PRIMARY KEY, name TEXT)');"
+        "io.write(db.upsert(c, 't', [['id', 1], ['name', 'a']]));"
+        "io.write(db.count(c, 'SELECT COUNT(*) AS n FROM t'));"
+        "io.write(conv.str(db.exists(c, 'SELECT id FROM t WHERE id = ?', [1])));"
+        "io.write(db.upsert(c, 't', [['id', 1], ['name', 'b']]));"
+        "io.write(db.count(c, 'SELECT COUNT(*) AS n FROM t WHERE name = ?', "
+                 "['b']));"
+        "io.write(conv.str(db.count(c, 'SELECT name FROM t WHERE id = ?', "
+                 "[9]) == 0));";
+    auto expect = [&](const std::string& source, const std::string& expected) {
+        std::remove(file.c_str());
+        Diagnostics treeDiag;
+        APX_CHECK_EQ(runTree(source, treeDiag), expected);
+        APX_CHECK_EQ(treeDiag.count(), static_cast<std::size_t>(0));
+        std::remove(file.c_str());
+        Diagnostics vmDiag;
+        APX_CHECK_EQ(runVm(source, vmDiag), expected);
+        APX_CHECK_EQ(vmDiag.count(), static_cast<std::size_t>(0));
+    };
+    expect(code, "11true11true");
+    checkParity(code, ImportResolver(), file);
+    std::remove(file.c_str());
+}
+
+APX_TEST(vm_parity_phase42_arr_sort_unique_extremes) {
+    checkProgram(
+        "fn k(x) { return x; }"
+        "io.write(json.write(arr.sortBy([3, 1, 2], k)));"
+        "fn bySecond(p) { return p[1]; }"
+        "io.write(json.write(arr.uniqueBy([['a', 1], ['b', 1], ['c', 2]], "
+                 "bySecond)));"
+        "io.write(arr.min([3, 1, 2]));"
+        "io.write(arr.max([3, 1, 2]));"
+        "fn lenOf(s) { return conv.len(s); }"
+        "io.write(arr.min(['aaa', 'b'], lenOf));"
+        "io.write(arr.max(['aaa', 'b'], lenOf));"
+        "io.write(conv.str(arr.min([]) == nil));"
+        "io.write(conv.str(arr.max([]) == nil));",
+        "[1,2,3][[\"a\",1],[\"c\",2]]13baaatruetrue");
+    checkParity("fn k(x) { return x; } arr.sortBy([1], k);");
+    checkParity("arr.sortBy([1], 2);");
+    checkParity("arr.min([1], 2);");
+}
+
+APX_TEST(vm_parity_phase42_ws_and_crypto_helpers) {
+    std::string code =
+        "io.write(conv.str(conv.len(ws.roomClients('phase42')) == 0));"
+        "io.write(conv.str(ws.join(999999, 'phase42') == false));"
+        "io.write(conv.str(conv.len(ws.roomClients('phase42')) == 0));"
+        "io.write(conv.str(ws.disconnect(999999) == false));"
+        "io.write(conv.str(conv.len(crypto.pbkdf2('pw', 'salt', 10, 16)) == 32));"
+        "io.write(conv.str(crypto.pbkdf2('pw', 'salt', 10, 16) == "
+        "crypto.pbkdf2('pw', 'salt', 10, 16)));";
+    std::string expected = "truetruetruetruetruetrue";
+#ifdef APEX3_WITH_TLS
+    code += "let p = crypto.aesEncrypt('secret', "
+            "'000102030405060708090a0b0c0d0e0f');"
+            "io.write(conv.str(crypto.aesDecrypt(p, "
+            "'000102030405060708090a0b0c0d0e0f') == 'secret'));";
+    expected += "true";
+#endif
+    checkProgram(code, expected);
+    checkParity("crypto.pbkdf2('pw', 'salt', 0, 16);");
+    checkParity("crypto.aesEncrypt('x', 'zz');");
+}
+
+APX_TEST(vm_parity_phase42_tpl_and_upload_meta) {
+    checkProgram(
+        "io.write(tpl.render('Hello {{name}}!', [['name', 'Ada']]));"
+        "io.write(tpl.render('<{{x}}>', [['x', '<b>']]));",
+        "Hello Ada!<&lt;b&gt;>");
+
+    RequestData request;
+    RequestData::FilePart file;
+    file.name = "avatar";
+    file.filename = "a.txt";
+    file.contentType = "text/plain";
+    file.data = "DATA";
+    request.files.push_back(file);
+    checkProgramWithRequest(
+        "let m = upload.meta('avatar');"
+        "io.write(json.write(m));"
+        "io.write(conv.str(upload.meta('none') == nil));",
+        "[[\"filename\",\"a.txt\"],[\"contentType\",\"text/plain\"],"
+        "[\"size\",\"4\"]]true", request);
+}
+
+APX_TEST(vm_parity_phase42_argument_validation) {
+    checkParity("json.pretty(1);");
+    checkParity("path.abs(1);");
+    checkParity("path.isAbs(1);");
+    checkParity("path.relative('a', 1);");
+    checkParity("url.join('a', 1);");
+    checkParity("url.encodeQuery(1);");
+    checkParity("mail.validate(1);");
+    checkParity("cron.once('nope', fn noop() { });");
+    checkParity("cron.once('1s', 1);");
+    checkParity("i18n.has(1);");
+    checkParity("test.contains(1, 2);");
+    checkParity("test.throws(1);");
+    checkParity("regex.test('x', '[');");
+    checkParity("regex.replace('x', '[', 'y');");
+    checkParity("regex.split('x', '[');");
+    checkParity("cache.remember('k', 0, 1);");
+    checkParity("res.file(1);");
+    checkParity("res.download();");
+    checkParity("req.accepts(1);");
+    checkParity("fs.safeWrite(1, 'x');");
+    checkParity("db.count(1, 'SELECT 1');");
+    checkParity("db.exists('x', 'SELECT 1');");
+    checkParity("db.upsert(1, 't', []);");
+    checkParity("arr.uniqueBy([1], 2);");
+    checkParity("ws.disconnect('x');");
+    checkParity("crypto.aesDecrypt('zz', 'zz');");
+    checkParity("tpl.render('x', 1);");
+    checkParity("upload.meta(1);");
+}
+
+APX_TEST(vm_parity_phase42_regressions) {
+    checkProgram(
+        "fn identity(v) { return v; }"
+        "io.write(json.write(arr.sortBy([10,'9',2], identity)));"
+        "io.write(json.write(arr.min([10,'9',2], identity)));"
+        "io.write(json.write(arr.max([10,'9',2], identity)));"
+        "io.write(url.join('http://x/a/b', '/c'));"
+        "io.write(conv.str(cron.once('1h', path.sep) >= 0));"
+        "io.write(conv.str(test.throws(path.sep)));"
+        "cache.del('phase42native');"
+        "io.write(conv.str(cache.remember('phase42native', 0, path.sep) == path.sep()));"
+        "cache.del('phase42native');"
+        "let saved = nil;"
+        "fn boom() {"
+        "  let kept = 'kept';"
+        "  fn inner() { return kept; }"
+        "  saved = inner;"
+        "  throw 'x';"
+        "}"
+        "io.write(conv.str(test.throws(boom)));"
+        "io.write(saved());",
+        "[2,10,\"9\"]2\"9\"http://x/ctruefalsetruetruekept");
+
+    RequestData request;
+    request.headers.push_back(
+        std::make_pair("Accept", "application/json;q=0, text/plain;q=0.5"));
+    request.headers.push_back(
+        std::make_pair("Content-Type", "application/jsonp"));
+    checkProgramWithRequest(
+        "io.write(conv.str(req.accepts('application/json')));"
+        "io.write(conv.str(req.accepts('text/plain')));"
+        "io.write(conv.str(req.isJson()));",
+        "falsetruefalse", request);
+
+    checkParity("let c = db.open(':memory:'); db.count(c, 'SELECT 1', 1);");
+    checkParity("let c = db.open(':memory:'); db.exists(c, 'SELECT 1', 1);");
+    checkParity("res.file('../outside.txt');");
+    checkParity("res.download('../outside.txt', 'a.txt');");
+}

@@ -982,51 +982,65 @@ VmValue Vm::callExternal(const VmValue& callee,
     std::size_t frameBase = frames_.size();
     Span span(0, static_cast<int>(source_.size()));
 
-    if (callee.isObjKind(VmObject::KNative)) {
-        NativeObj* native = static_cast<NativeObj*>(callee.obj);
-        std::vector<VmValue> values(args);
-        VmValue result = native->fn(
-            *this, values.empty() ? NULL : &values[0],
-            static_cast<int>(values.size()), span);
+    // A native callback (test.throws, db.transaction, defer, ...) may swallow a
+    // RuntimeError thrown by the callee. Vm::run() rethrows without unwinding
+    // the callback frame, so restore the caller's stack/frames on every exit
+    // path; otherwise the next opcode sees the wrong callee.
+    try {
+        if (callee.isObjKind(VmObject::KNative)) {
+            NativeObj* native = static_cast<NativeObj*>(callee.obj);
+            std::vector<VmValue> values(args);
+            VmValue result = native->fn(
+                *this, values.empty() ? NULL : &values[0],
+                static_cast<int>(values.size()), span);
+            stack_.resize(stackBase);
+            return result;
+        }
+        if (!callee.isObjKind(VmObject::KClosure) &&
+            !callee.isObjKind(VmObject::KBound)) {
+            runtimeError(span, "value is not callable");
+        }
+
+        ClosureObj* closure = callee.isObjKind(VmObject::KClosure)
+                                  ? static_cast<ClosureObj*>(callee.obj)
+                                  : static_cast<BoundObj*>(callee.obj)->method;
+        if (static_cast<int>(args.size()) != closure->fn->arity) {
+            runtimeError(span, "function '" + closure->fn->fname +
+                                   "' expects " +
+                               std::to_string(closure->fn->arity) +
+                               " argument(s), got " +
+                               std::to_string(args.size()));
+        }
+        push(callee);
+        if (callee.isObjKind(VmObject::KBound))
+            push(VmValue::makeObj(static_cast<BoundObj*>(callee.obj)->instance));
+        for (std::size_t i = 0; i < args.size(); ++i) push(args[i]);
+
+        Frame next;
+        next.closure = closure;
+        next.chunk = &closure->fn->chunk;
+        next.ip = 0;
+        next.base = stackBase + 1 + (callee.isObjKind(VmObject::KBound) ? 1 : 0);
+        next.calleePos = stackBase;
+        frames_.push_back(next);
+        run();
+        // OP_RETURN leaves the callback's value at stackBase. Vm::run() itself
+        // always returns nil (it drives the outermost frame), so read the value
+        // from the stack before unwinding. Native callbacks are handled above.
+        VmValue result = stack_.size() > stackBase ? stack_[stackBase]
+                                                   : VmValue::makeNil();
+        frames_.resize(frameBase);
         stack_.resize(stackBase);
         return result;
+    } catch (...) {
+        // A swallowed callback error must not leave upvalues pointing past the
+        // restored stack (Vm::run() rethrows without unwinding the callback
+        // frame when there is no handler to consume the error).
+        closeUpvalues(stackBase);
+        frames_.resize(frameBase);
+        stack_.resize(stackBase);
+        throw;
     }
-    if (!callee.isObjKind(VmObject::KClosure) &&
-        !callee.isObjKind(VmObject::KBound)) {
-        runtimeError(span, "value is not callable");
-    }
-
-    ClosureObj* closure = callee.isObjKind(VmObject::KClosure)
-                              ? static_cast<ClosureObj*>(callee.obj)
-                              : static_cast<BoundObj*>(callee.obj)->method;
-    if (static_cast<int>(args.size()) != closure->fn->arity) {
-        runtimeError(span, "function '" + closure->fn->fname +
-                               "' expects " +
-                           std::to_string(closure->fn->arity) +
-                           " argument(s), got " +
-                           std::to_string(args.size()));
-    }
-    push(callee);
-    if (callee.isObjKind(VmObject::KBound))
-        push(VmValue::makeObj(static_cast<BoundObj*>(callee.obj)->instance));
-    for (std::size_t i = 0; i < args.size(); ++i) push(args[i]);
-
-    Frame next;
-    next.closure = closure;
-    next.chunk = &closure->fn->chunk;
-    next.ip = 0;
-    next.base = stackBase + 1 + (callee.isObjKind(VmObject::KBound) ? 1 : 0);
-    next.calleePos = stackBase;
-    frames_.push_back(next);
-    run();
-    // OP_RETURN leaves the callback's value at stackBase. Vm::run() itself
-    // always returns nil (it drives the outermost frame), so read the value
-    // from the stack before unwinding. Native callbacks are handled above.
-    VmValue result = stack_.size() > stackBase ? stack_[stackBase]
-                                               : VmValue::makeNil();
-    frames_.resize(frameBase);
-    stack_.resize(stackBase);
-    return result;
 }
 
 void Vm::runFrameDefers(std::size_t firstFrame, bool suppressErrors) {

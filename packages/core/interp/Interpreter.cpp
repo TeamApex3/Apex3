@@ -12,8 +12,10 @@
 #include <algorithm>
 #include <cmath>
 
+#include "common/ApiExtraUtils.h"
 #include "common/ApiNames.h"
 #include "common/Cache.h"
+#include "common/CryptoExtra.h"
 #include "common/Cron.h"
 #include "common/Csv.h"
 #include "common/Db.h"
@@ -3318,6 +3320,625 @@ void Interpreter::installDerivedApiNamespaces() {
                 std::shared_ptr<std::vector<Value> > child = (*children)[i].array;
                 if ((*child)[0].type == Value::Type::String && *(*child)[0].text == name)
                     return (*children)[i];
+            }
+            return Value::makeNil();
+        });
+    }
+
+    // ---- Phase 42: additional canonical `konu.eylem` APIs -------------------
+    // Every native here is registered under the exact name listed in
+    // ApiNames.cpp. The bytecode engine mirrors this block in
+    // registerDerivedApiNamespaces() with the same arities and error text.
+    {
+        auto headerOf = [](const RequestData& req, const std::string& name) -> std::string {
+            std::string wanted = name;
+            for (std::size_t i = 0; i < wanted.size(); ++i)
+                wanted[i] = static_cast<char>(std::tolower(static_cast<unsigned char>(wanted[i])));
+            for (std::size_t i = 0; i < req.headers.size(); ++i) {
+                std::string key = req.headers[i].first;
+                for (std::size_t j = 0; j < key.size(); ++j)
+                    key[j] = static_cast<char>(std::tolower(static_cast<unsigned char>(key[j])));
+                if (key == wanted) return req.headers[i].second;
+            }
+            return std::string();
+        };
+        auto intervalOf = [](Interpreter& interp, const Value& value,
+                             const char* fname, const Span& span) -> long long {
+            long long ms = 0;
+            if (value.type == Value::Type::Int) {
+                ms = value.integer;
+            } else if (value.type == Value::Type::String) {
+                if (!cronutil::parseIntervalMs(*value.text, ms))
+                    interp.runtimeError(span, std::string(fname) +
+                        "() interval must be like '500ms', '5s', '1m' or '1h'");
+            } else {
+                interp.runtimeError(span,
+                                    std::string(fname) + "() interval must be a duration");
+            }
+            if (ms < 0)
+                interp.runtimeError(span,
+                                    std::string(fname) + "() interval must not be negative");
+            return ms;
+        };
+        auto valueArray = [](const std::vector<Value>& items) -> Value {
+            std::shared_ptr<std::vector<Value> > out =
+                std::make_shared<std::vector<Value> >(items);
+            return Value::makeArray(out);
+        };
+        auto stringArray = [](const std::vector<std::string>& items) -> Value {
+            std::shared_ptr<std::vector<Value> > out =
+                std::make_shared<std::vector<Value> >();
+            for (std::size_t i = 0; i < items.size(); ++i)
+                out->push_back(Value::makeString(items[i]));
+            return Value::makeArray(out);
+        };
+        // Numbers sort before strings; other values form a third group. The
+        // rank keeps the comparator a strict weak ordering when a callback
+        // mixes numbers and strings (matching the VM helper).
+        auto lessValue = [](Interpreter& interp, const Value& a,
+                            const Value& b) -> bool {
+            const bool aNumber = isNumber(a);
+            const bool bNumber = isNumber(b);
+            const bool aString = a.type == Value::Type::String;
+            const bool bString = b.type == Value::Type::String;
+            const int aRank = aNumber ? 0 : (aString ? 1 : 2);
+            const int bRank = bNumber ? 0 : (bString ? 1 : 2);
+            if (aRank != bRank) return aRank < bRank;
+            if (aRank == 0) return toDouble(a) < toDouble(b);
+            if (aRank == 1) return *a.text < *b.text;
+            return interp.stringify(a) < interp.stringify(b);
+        };
+        auto dbParams = [](Interpreter& interp, const Value& value,
+                           const Span& span, const char* fname) -> std::vector<DbParam> {
+            if (value.type != Value::Type::Array)
+                interp.runtimeError(span,
+                                    std::string(fname) + "() expects an array of parameters");
+            std::vector<DbParam> out;
+            const std::vector<Value>& items = *value.array;
+            for (std::size_t i = 0; i < items.size(); ++i)
+                out.push_back(dbParamOf(interp, items[i], span, fname));
+            return out;
+        };
+        auto dbHandle = [](Interpreter& interp, const Value& value,
+                           const Span& span, const char* fname) -> DbConn* {
+            if (value.type != Value::Type::Int)
+                interp.runtimeError(span,
+                                    std::string(fname) + "() expects an integer handle");
+            DbConn* conn = interp.dbConn(value.integer);
+            if (!conn)
+                interp.runtimeError(span, std::string(fname) + "() invalid handle");
+            return conn;
+        };
+
+        // json.pretty / json.clone
+        add(getOrMake("json"), "pretty", 1, [strArg](Interpreter& interp,
+                std::vector<Value>& args, const Span& span) -> Value {
+            return Value::makeString(apiextra::jsonPretty(
+                strArg(interp, args, 0, "json.pretty", span)));
+        });
+        add(getOrMake("json"), "clone", 1, [](Interpreter&,
+                std::vector<Value>& args, const Span&) -> Value {
+            std::function<Value(const Value&, int)> copyValue =
+                [&](const Value& value, int depth) -> Value {
+                if (depth > 64) return Value::makeNil();
+                if (value.type != Value::Type::Array) return value;
+                std::shared_ptr<std::vector<Value> > out =
+                    std::make_shared<std::vector<Value> >();
+                for (std::size_t i = 0; i < value.array->size(); ++i)
+                    out->push_back(copyValue((*value.array)[i], depth + 1));
+                return Value::makeArray(out);
+            };
+            return copyValue(args[0], 0);
+        });
+
+        // path.abs / isAbs / relative / sep
+        {
+            std::shared_ptr<Namespace> ns = getOrMake("path");
+            add(ns, "abs", 1, [strArg](Interpreter& interp,
+                    std::vector<Value>& args, const Span& span) -> Value {
+                return Value::makeString(fs::absolute(
+                    strArg(interp, args, 0, "path.abs", span)));
+            });
+            add(ns, "isAbs", 1, [strArg](Interpreter& interp,
+                    std::vector<Value>& args, const Span& span) -> Value {
+                return Value::makeBool(apiextra::pathIsAbsolute(
+                    strArg(interp, args, 0, "path.isAbs", span)));
+            });
+            add(ns, "relative", 2, [strArg](Interpreter& interp,
+                    std::vector<Value>& args, const Span& span) -> Value {
+                std::string from = strArg(interp, args, 0, "path.relative", span);
+                std::string to = strArg(interp, args, 1, "path.relative", span);
+                return Value::makeString(apiextra::pathRelative(from, to));
+            });
+            add(ns, "sep", 0, [](Interpreter&, std::vector<Value>&,
+                    const Span&) -> Value {
+                return Value::makeString(apiextra::pathSeparator());
+            });
+        }
+
+        // url.join / url.encodeQuery
+        {
+            std::shared_ptr<Namespace> ns = getOrMake("url");
+            add(ns, "join", 2, [strArg](Interpreter& interp,
+                    std::vector<Value>& args, const Span& span) -> Value {
+                std::string base = strArg(interp, args, 0, "url.join", span);
+                std::string relative = strArg(interp, args, 1, "url.join", span);
+                return Value::makeString(apiextra::urlJoin(base, relative));
+            });
+            add(ns, "encodeQuery", 1, [valueToPairs](Interpreter& interp,
+                    std::vector<Value>& args, const Span& span) -> Value {
+                urlutils::Pairs pairs =
+                    valueToPairs(interp, args[0], "url.encodeQuery", span);
+                return Value::makeString(apiextra::encodeQuery(pairs));
+            });
+        }
+
+        // mail.validate
+        add(getOrMake("mail"), "validate", 1, [strArg](Interpreter& interp,
+                std::vector<Value>& args, const Span& span) -> Value {
+            return Value::makeBool(validation::isEmail(
+                strArg(interp, args, 0, "mail.validate", span)));
+        });
+
+        // cron.once
+        add(getOrMake("cron"), "once", 2, [intervalOf](Interpreter& interp,
+                std::vector<Value>& args, const Span& span) -> Value {
+            long long ms = intervalOf(interp, args[0], "cron.once", span);
+            if (args[1].type != Value::Type::Callable)
+                interp.runtimeError(span, "cron.once() expects a function");
+            return Value::makeInt(interp.addTimer(args[1], ms, 0, span));
+        });
+
+        // i18n.has / i18n.locale
+        {
+            std::shared_ptr<Namespace> ns = getOrMake("i18n");
+            add(ns, "has", 1, [strArg](Interpreter& interp,
+                    std::vector<Value>& args, const Span& span) -> Value {
+                std::string key = strArg(interp, args, 0, "i18n.has", span);
+                const I18nSettings& settings = interp.config().i18n;
+                const char* locales[2] = { settings.locale.c_str(),
+                                           settings.fallback.c_str() };
+                for (int i = 0; i < 2; ++i) {
+                    if (locales[i][0] == '\0') continue;
+                    std::string path = fs::join(
+                        settings.dir, std::string(locales[i]) + ".txt");
+                    std::map<std::string, std::string> catalog =
+                        i18nutil::loadCatalog(path);
+                    if (catalog.find(key) != catalog.end())
+                        return Value::makeBool(true);
+                }
+                return Value::makeBool(false);
+            });
+            add(ns, "locale", 0, [](Interpreter& interp,
+                    std::vector<Value>&, const Span&) -> Value {
+                return Value::makeString(interp.config().i18n.locale);
+            });
+        }
+
+        // test.contains / test.throws
+        {
+            std::shared_ptr<Namespace> ns = getOrMake("test");
+            add(ns, "contains", 2, [](Interpreter& interp,
+                    std::vector<Value>& args, const Span& span) -> Value {
+                bool found = false;
+                if (args[0].type == Value::Type::String &&
+                    args[1].type == Value::Type::String) {
+                    found = args[0].text->find(*args[1].text) != std::string::npos;
+                } else if (args[0].type == Value::Type::Array) {
+                    for (std::size_t i = 0; i < args[0].array->size(); ++i) {
+                        if (valuesEqual((*args[0].array)[i], args[1])) {
+                            found = true;
+                            break;
+                        }
+                    }
+                } else {
+                    interp.runtimeError(span,
+                        "test.contains() expects a string or array");
+                }
+                if (found) return Value::makeBool(true);
+                interp.runtimeError(span, "test.contains failed: expected '" +
+                    interp.stringify(args[1]) + "' in '" +
+                    interp.stringify(args[0]) + "'");
+                return Value::makeNil();
+            });
+            add(ns, "throws", 1, [](Interpreter& interp,
+                    std::vector<Value>& args, const Span& span) -> Value {
+                if (args[0].type != Value::Type::Callable)
+                    interp.runtimeError(span, "test.throws() expects a function");
+                bool threw = false;
+                try {
+                    std::vector<Value> none;
+                    args[0].callable->call(interp, none, span);
+                } catch (const UserThrow&) {
+                    threw = true;
+                } catch (const RuntimeError&) {
+                    threw = true;
+                }
+                return Value::makeBool(threw);
+            });
+        }
+
+        // regex.test / match / replace / split
+        {
+            std::shared_ptr<Namespace> ns = getOrMake("regex");
+            add(ns, "test", 2, [strArg](Interpreter& interp,
+                    std::vector<Value>& args, const Span& span) -> Value {
+                std::string text = strArg(interp, args, 0, "regex.test", span);
+                std::string pattern = strArg(interp, args, 1, "regex.test", span);
+                std::vector<std::string> groups;
+                std::string error;
+                bool matched = apiextra::regexMatches(text, pattern, groups, error);
+                if (!error.empty())
+                    interp.runtimeError(span, "regex.test() invalid pattern: " + error);
+                return Value::makeBool(matched);
+            });
+            add(ns, "match", 2, [strArg, stringArray](Interpreter& interp,
+                    std::vector<Value>& args, const Span& span) -> Value {
+                std::string text = strArg(interp, args, 0, "regex.match", span);
+                std::string pattern = strArg(interp, args, 1, "regex.match", span);
+                std::vector<std::string> groups;
+                std::string error;
+                bool matched = apiextra::regexMatches(text, pattern, groups, error);
+                if (!error.empty())
+                    interp.runtimeError(span, "regex.match() invalid pattern: " + error);
+                return matched ? stringArray(groups) : Value::makeNil();
+            });
+            add(ns, "replace", 3, [strArg](Interpreter& interp,
+                    std::vector<Value>& args, const Span& span) -> Value {
+                std::string text = strArg(interp, args, 0, "regex.replace", span);
+                std::string pattern = strArg(interp, args, 1, "regex.replace", span);
+                std::string replacement = strArg(interp, args, 2, "regex.replace", span);
+                std::string out;
+                std::string error;
+                if (!apiextra::regexReplace(text, pattern, replacement, out, error))
+                    interp.runtimeError(span, "regex.replace() invalid pattern: " + error);
+                return Value::makeString(out);
+            });
+            add(ns, "split", 2, [strArg, stringArray](Interpreter& interp,
+                    std::vector<Value>& args, const Span& span) -> Value {
+                std::string text = strArg(interp, args, 0, "regex.split", span);
+                std::string pattern = strArg(interp, args, 1, "regex.split", span);
+                std::vector<std::string> parts;
+                std::string error;
+                if (!apiextra::regexSplit(text, pattern, parts, error))
+                    interp.runtimeError(span, "regex.split() invalid pattern: " + error);
+                return stringArray(parts);
+            });
+        }
+
+        // cache.remember
+        add(getOrMake("cache"), "remember", 3, [strArg](Interpreter& interp,
+                std::vector<Value>& args, const Span& span) -> Value {
+            std::string key = strArg(interp, args, 0, "cache.remember", span);
+            if (args[1].type != Value::Type::Int)
+                interp.runtimeError(span, "cache.remember() expects an integer ttl");
+            if (args[2].type != Value::Type::Callable)
+                interp.runtimeError(span, "cache.remember() expects a function");
+            std::string cached;
+            if (scriptcache::scriptCache().get(key, cached))
+                return Value::makeString(cached);
+            std::vector<Value> none;
+            Value computed = args[2].callable->call(interp, none, span);
+            cached = interp.stringify(computed);
+            scriptcache::scriptCache().set(
+                key, cached, static_cast<int>(args[1].integer));
+            return Value::makeString(cached);
+        });
+
+        // res.file / res.download
+        {
+            std::shared_ptr<Namespace> ns = getOrMake("res");
+            add(ns, "file", 1, [strArg](Interpreter& interp,
+                    std::vector<Value>& args, const Span& span) -> Value {
+                std::string path = strArg(interp, args, 0, "res.file", span);
+                if (!fs::isSafeRelativePath(path))
+                    interp.runtimeError(span,
+                        "res.file() path must be a safe relative path");
+                std::string data;
+                if (!fs::readFileBytes(path, data))
+                    interp.runtimeError(span, "res.file() could not read '" + path + "'");
+                interp.emitValue(Value::makeString(data));
+                return Value::makeNil();
+            });
+            add(ns, "download", -1, [strArg](Interpreter& interp,
+                    std::vector<Value>& args, const Span& span) -> Value {
+                if (args.empty() || args.size() > 2)
+                    interp.runtimeError(span,
+                        "res.download(path [, name]) has an invalid signature");
+                std::string path = strArg(interp, args, 0, "res.download", span);
+                if (!fs::isSafeRelativePath(path))
+                    interp.runtimeError(span,
+                        "res.download() path must be a safe relative path");
+                std::string name = args.size() == 2
+                    ? strArg(interp, args, 1, "res.download", span)
+                    : fs::filename(path);
+                std::string data;
+                if (!fs::readFileBytes(path, data))
+                    interp.runtimeError(span, "res.download() could not read '" + path + "'");
+                interp.setResponseHeader(
+                    "Content-Disposition",
+                    "attachment; filename=\"" +
+                        apiextra::contentDispositionName(name) + "\"");
+                interp.emitValue(Value::makeString(data));
+                return Value::makeNil();
+            });
+        }
+
+        // req.accepts / req.isJson
+        {
+            std::shared_ptr<Namespace> ns = getOrMake("req");
+            add(ns, "accepts", 1, [strArg, headerOf](Interpreter& interp,
+                    std::vector<Value>& args, const Span& span) -> Value {
+                std::string type = strArg(interp, args, 0, "req.accepts", span);
+                return Value::makeBool(apiextra::acceptsMime(
+                    headerOf(interp.requestData(), "Accept"), type));
+            });
+            add(ns, "isJson", 0, [headerOf](Interpreter& interp,
+                    std::vector<Value>&, const Span&) -> Value {
+                return Value::makeBool(apiextra::isJsonContentType(
+                    headerOf(interp.requestData(), "Content-Type")));
+            });
+        }
+
+        // fs.safeWrite
+        add(getOrMake("fs"), "safeWrite", 2, [strArg](Interpreter& interp,
+                std::vector<Value>& args, const Span& span) -> Value {
+            std::string path = strArg(interp, args, 0, "fs.safeWrite", span);
+            std::string data = strArg(interp, args, 1, "fs.safeWrite", span);
+            return Value::makeBool(apiextra::fsSafeWrite(path, data));
+        });
+
+        // db.count / db.exists / db.upsert
+        {
+            std::shared_ptr<Namespace> ns = getOrMake("db");
+            add(ns, "count", -1, [strArg, dbParams, dbHandle](Interpreter& interp,
+                    std::vector<Value>& args, const Span& span) -> Value {
+                if (args.size() < 2 || args.size() > 3)
+                    interp.runtimeError(span,
+                        "db.count(db, sql [, params]) has an invalid signature");
+                DbConn* conn = dbHandle(interp, args[0], span, "db.count");
+                std::string sql = strArg(interp, args, 1, "db.count", span);
+                std::vector<DbParam> params;
+                if (args.size() == 3)
+                    params = dbParams(interp, args[2], span, "db.count");
+                DbResult result;
+                std::string error;
+                if (!conn->queryPrepared(sql, params, result, error))
+                    interp.runtimeError(span, "db.count() failed: " + error);
+                if (result.rows.empty() || result.rows[0].values.empty())
+                    return Value::makeInt(0);
+                return Value::makeInt(std::strtoll(
+                    result.rows[0].values[0].c_str(), NULL, 10));
+            });
+            add(ns, "exists", -1, [strArg, dbParams, dbHandle](Interpreter& interp,
+                    std::vector<Value>& args, const Span& span) -> Value {
+                if (args.size() < 2 || args.size() > 3)
+                    interp.runtimeError(span,
+                        "db.exists(db, sql [, params]) has an invalid signature");
+                DbConn* conn = dbHandle(interp, args[0], span, "db.exists");
+                std::string sql = strArg(interp, args, 1, "db.exists", span);
+                std::vector<DbParam> params;
+                if (args.size() == 3)
+                    params = dbParams(interp, args[2], span, "db.exists");
+                DbResult result;
+                std::string error;
+                if (!conn->queryPrepared(sql, params, result, error))
+                    interp.runtimeError(span, "db.exists() failed: " + error);
+                return Value::makeBool(!result.rows.empty());
+            });
+            add(ns, "upsert", 3, [strArg, arrayArg, dbHandle](Interpreter& interp,
+                    std::vector<Value>& args, const Span& span) -> Value {
+                DbConn* conn = dbHandle(interp, args[0], span, "db.upsert");
+                std::string table = strArg(interp, args, 1, "db.upsert", span);
+                if (!apiextra::isSafeSqlIdentifier(table))
+                    interp.runtimeError(span, "db.upsert() unsafe table name");
+                std::shared_ptr<std::vector<Value> > pairs =
+                    arrayArg(interp, args, 2, "db.upsert", span);
+                std::vector<std::string> columns;
+                std::vector<DbParam> params;
+                for (std::size_t i = 0; i < pairs->size(); ++i) {
+                    const Value& pair = (*pairs)[i];
+                    if (pair.type != Value::Type::Array || pair.array->size() != 2 ||
+                        (*pair.array)[0].type != Value::Type::String)
+                        interp.runtimeError(span,
+                            "db.upsert() expects an array of [column, value] pairs");
+                    std::string column = *(*pair.array)[0].text;
+                    if (!apiextra::isSafeSqlIdentifier(column))
+                        interp.runtimeError(span, "db.upsert() unsafe column name");
+                    columns.push_back(column);
+                    params.push_back(dbParamOf(interp, (*pair.array)[1], span, "db.upsert"));
+                }
+                if (columns.empty())
+                    interp.runtimeError(span, "db.upsert() expects at least one column");
+                std::string error;
+                if (!conn->execPrepared(apiextra::upsertSql(table, columns),
+                                        params, &error))
+                    interp.runtimeError(span, "db.upsert() failed: " + error);
+                return Value::makeInt(conn->changes());
+            });
+        }
+
+        // arr.sortBy / uniqueBy / min / max
+        {
+            std::shared_ptr<Namespace> ns = getOrMake("arr");
+            add(ns, "sortBy", 2, [arrayArg, lessValue, valueArray](Interpreter& interp,
+                    std::vector<Value>& args, const Span& span) -> Value {
+                std::shared_ptr<std::vector<Value> > items =
+                    arrayArg(interp, args, 0, "arr.sortBy", span);
+                argCallback(interp, args, 1, "arr.sortBy", span);
+                std::vector<std::pair<Value, Value> > keyed;
+                for (std::size_t i = 0; i < items->size(); ++i) {
+                    std::vector<Value> callArgs(1, (*items)[i]);
+                    Value key = args[1].callable->call(interp, callArgs, span);
+                    keyed.push_back(std::make_pair(key, (*items)[i]));
+                }
+                std::stable_sort(keyed.begin(), keyed.end(),
+                    [&](const std::pair<Value, Value>& a,
+                        const std::pair<Value, Value>& b) {
+                        return lessValue(interp, a.first, b.first);
+                    });
+                std::vector<Value> out;
+                for (std::size_t i = 0; i < keyed.size(); ++i)
+                    out.push_back(keyed[i].second);
+                return valueArray(out);
+            });
+            add(ns, "uniqueBy", 2, [arrayArg, valueArray](Interpreter& interp,
+                    std::vector<Value>& args, const Span& span) -> Value {
+                std::shared_ptr<std::vector<Value> > items =
+                    arrayArg(interp, args, 0, "arr.uniqueBy", span);
+                argCallback(interp, args, 1, "arr.uniqueBy", span);
+                std::vector<std::string> seen;
+                std::vector<Value> out;
+                for (std::size_t i = 0; i < items->size(); ++i) {
+                    std::vector<Value> callArgs(1, (*items)[i]);
+                    std::string key = interp.stringify(
+                        args[1].callable->call(interp, callArgs, span));
+                    bool duplicate = false;
+                    for (std::size_t j = 0; j < seen.size(); ++j) {
+                        if (seen[j] == key) { duplicate = true; break; }
+                    }
+                    if (!duplicate) {
+                        seen.push_back(key);
+                        out.push_back((*items)[i]);
+                    }
+                }
+                return valueArray(out);
+            });
+            auto pickExtreme = [arrayArg, lessValue, valueArray](Interpreter& interp,
+                    std::vector<Value>& args, const Span& span,
+                    bool wantMax) -> Value {
+                if (args.size() < 1 || args.size() > 2)
+                    interp.runtimeError(span,
+                        std::string(wantMax ? "arr.max" : "arr.min") +
+                        "(array [, fn]) has an invalid signature");
+                std::shared_ptr<std::vector<Value> > items =
+                    arrayArg(interp, args, 0, wantMax ? "arr.max" : "arr.min", span);
+                if (args.size() == 2)
+                    argCallback(interp, args, 1, wantMax ? "arr.max" : "arr.min", span);
+                if (items->empty()) return Value::makeNil();
+                std::size_t best = 0;
+                for (std::size_t i = 1; i < items->size(); ++i) {
+                    Value a = (*items)[i];
+                    Value b = (*items)[best];
+                    if (args.size() == 2) {
+                        std::vector<Value> ca(1, a), cb(1, b);
+                        a = args[1].callable->call(interp, ca, span);
+                        b = args[1].callable->call(interp, cb, span);
+                    }
+                    const bool lower = lessValue(interp, a, b);
+                    if (wantMax ? lessValue(interp, b, a) : lower) best = i;
+                }
+                return (*items)[best];
+            };
+            add(ns, "min", -1, [pickExtreme](Interpreter& interp,
+                    std::vector<Value>& args, const Span& span) -> Value {
+                return pickExtreme(interp, args, span, false);
+            });
+            add(ns, "max", -1, [pickExtreme](Interpreter& interp,
+                    std::vector<Value>& args, const Span& span) -> Value {
+                return pickExtreme(interp, args, span, true);
+            });
+        }
+
+        // ws.roomClients / ws.disconnect
+        {
+            std::shared_ptr<Namespace> ns = getOrMake("ws");
+            add(ns, "roomClients", 1, [strArg](Interpreter& interp,
+                    std::vector<Value>& args, const Span& span) -> Value {
+                std::string room = strArg(interp, args, 0, "ws.roomClients", span);
+                std::vector<long long> ids = server::ws::room(room);
+                std::shared_ptr<std::vector<Value> > out =
+                    std::make_shared<std::vector<Value> >();
+                for (std::size_t i = 0; i < ids.size(); ++i)
+                    out->push_back(Value::makeInt(ids[i]));
+                return Value::makeArray(out);
+            });
+            add(ns, "disconnect", 1, [](Interpreter& interp,
+                    std::vector<Value>& args, const Span& span) -> Value {
+                if (args[0].type != Value::Type::Int)
+                    interp.runtimeError(span,
+                        "ws.disconnect() handle must be an integer");
+                return Value::makeBool(server::ws::disconnect(args[0].integer));
+            });
+        }
+
+        // crypto.pbkdf2 / aesEncrypt / aesDecrypt
+        {
+            std::shared_ptr<Namespace> ns = getOrMake("crypto");
+            add(ns, "pbkdf2", -1, [strArg](Interpreter& interp,
+                    std::vector<Value>& args, const Span& span) -> Value {
+                if (args.size() < 2 || args.size() > 4)
+                    interp.runtimeError(span,
+                        "crypto.pbkdf2(password, salt [, iterations [, length]]) has an invalid signature");
+                std::string password = strArg(interp, args, 0, "crypto.pbkdf2", span);
+                std::string salt = strArg(interp, args, 1, "crypto.pbkdf2", span);
+                long long iterations = 100000;
+                long long length = 32;
+                if (args.size() >= 3) {
+                    if (args[2].type != Value::Type::Int)
+                        interp.runtimeError(span,
+                            "crypto.pbkdf2() iterations must be an integer");
+                    iterations = args[2].integer;
+                }
+                if (args.size() == 4) {
+                    if (args[3].type != Value::Type::Int)
+                        interp.runtimeError(span,
+                            "crypto.pbkdf2() length must be an integer");
+                    length = args[3].integer;
+                }
+                std::string out;
+                if (!cryptoextra::pbkdf2Hex(password, salt, iterations, length, out))
+                    interp.runtimeError(span,
+                        "crypto.pbkdf2() expects iterations in 1..1000000 and length in 1..1024");
+                return Value::makeString(out);
+            });
+            add(ns, "aesEncrypt", 2, [strArg](Interpreter& interp,
+                    std::vector<Value>& args, const Span& span) -> Value {
+                std::string plain = strArg(interp, args, 0, "crypto.aesEncrypt", span);
+                std::string key = strArg(interp, args, 1, "crypto.aesEncrypt", span);
+                std::string out;
+                if (!cryptoextra::aesGcmEncrypt(plain, key, out))
+                    interp.runtimeError(span,
+                        "crypto.aesEncrypt() expects a hex key of 16, 24 or 32 bytes");
+                return Value::makeString(out);
+            });
+            add(ns, "aesDecrypt", 2, [strArg](Interpreter& interp,
+                    std::vector<Value>& args, const Span& span) -> Value {
+                std::string payload = strArg(interp, args, 0, "crypto.aesDecrypt", span);
+                std::string key = strArg(interp, args, 1, "crypto.aesDecrypt", span);
+                std::string out;
+                if (!cryptoextra::aesGcmDecrypt(payload, key, out))
+                    interp.runtimeError(span,
+                        "crypto.aesDecrypt() could not decrypt the payload");
+                return Value::makeString(out);
+            });
+        }
+
+        // tpl.render
+        add(getOrMake("tpl"), "render", 2, [strArg, valueToPairs](
+                Interpreter& interp, std::vector<Value>& args,
+                const Span& span) -> Value {
+            std::string source = strArg(interp, args, 0, "tpl.render", span);
+            tpltext::Values values =
+                valueToPairs(interp, args[1], "tpl.render", span);
+            return Value::makeString(tpltext::render(source, values));
+        });
+
+        // upload.meta
+        add(getOrMake("upload"), "meta", 1, [strArg, pairsToValue](
+                Interpreter& interp, std::vector<Value>& args,
+                const Span& span) -> Value {
+            std::string name = strArg(interp, args, 0, "upload.meta", span);
+            const std::vector<RequestData::FilePart>& files =
+                interp.requestData().files;
+            for (std::size_t i = 0; i < files.size(); ++i) {
+                if (files[i].name != name) continue;
+                urlutils::Pairs pairs;
+                pairs.push_back(std::make_pair(std::string("filename"), files[i].filename));
+                pairs.push_back(std::make_pair(std::string("contentType"), files[i].contentType));
+                pairs.push_back(std::make_pair(std::string("size"),
+                                               std::to_string(files[i].data.size())));
+                return pairsToValue(pairs);
             }
             return Value::makeNil();
         });

@@ -10,9 +10,11 @@
 #include <string>
 #include <vector>
 
+#include "common/ApiExtraUtils.h"
 #include "common/ApiNames.h"
 #include "common/Cache.h"
 #include "common/Cron.h"
+#include "common/CryptoExtra.h"
 #include "common/Csv.h"
 #include "common/Encoding.h"
 #include "common/Fs.h"
@@ -4156,7 +4158,11 @@ void registerDerivedApiNamespaces(Vm& vm) {
     };
     auto vmToPairs = [](Vm& vm, VmValue* value, const char* fname,
                         const Span& span) -> urlutils::Pairs {
-        ArrayObj* array = argArray(vm, value, 0, fname, span);
+        if (!value->isObjKind(VmObject::KArray)) {
+            vm.runtimeError(span, std::string(fname) +
+                                      "() expects an array of [key, value] pairs");
+        }
+        ArrayObj* array = static_cast<ArrayObj*>(value->obj);
         urlutils::Pairs out;
         for (std::size_t i = 0; i < array->items.size(); ++i) {
             const VmValue& item = array->items[i];
@@ -5011,6 +5017,691 @@ void registerDerivedApiNamespaces(Vm& vm) {
             return VmValue::makeNil();
         });
         vm.popRoot();
+    }
+
+    // ---- Phase 42: additional canonical `konu.eylem` APIs -------------------
+    // Mirrors Interpreter::installDerivedApiNamespaces() exactly: same names,
+    // arities, argument validation order and error strings.
+    {
+        auto headerOf = [](const RequestData& req, const std::string& name) -> std::string {
+            std::string wanted = name;
+            for (std::size_t i = 0; i < wanted.size(); ++i)
+                wanted[i] = static_cast<char>(std::tolower(static_cast<unsigned char>(wanted[i])));
+            for (std::size_t i = 0; i < req.headers.size(); ++i) {
+                std::string key = req.headers[i].first;
+                for (std::size_t j = 0; j < key.size(); ++j)
+                    key[j] = static_cast<char>(std::tolower(static_cast<unsigned char>(key[j])));
+                if (key == wanted) return req.headers[i].second;
+            }
+            return std::string();
+        };
+        auto intervalOf = [&](Vm& vm, const VmValue& value, const char* fname,
+                              const Span& span) -> long long {
+            long long ms = 0;
+            if (value.type == VmValue::Type::Int) {
+                ms = value.integer;
+            } else if (value.isObjKind(VmObject::KString)) {
+                std::string text = static_cast<StringObj*>(value.obj)->value;
+                if (!cronutil::parseIntervalMs(text, ms))
+                    vm.runtimeError(span, std::string(fname) +
+                        "() interval must be like '500ms', '5s', '1m' or '1h'");
+            } else {
+                vm.runtimeError(span,
+                                std::string(fname) + "() interval must be a duration");
+            }
+            if (ms < 0)
+                vm.runtimeError(span,
+                                std::string(fname) + "() interval must not be negative");
+            return ms;
+        };
+        auto makeStringArray = [](Vm& vm,
+                const std::vector<std::string>& items) -> VmValue {
+            VmValue out = VmValue::makeObj(vm.newArray());
+            RootGuard guard(vm, out);
+            ArrayObj* arr = static_cast<ArrayObj*>(out.obj);
+            for (std::size_t i = 0; i < items.size(); ++i)
+                arr->items.push_back(
+                    VmValue::makeObj(vm.newString(items[i])));
+            return out;
+        };
+        // Numbers sort before strings; other values form a third group. A
+        // type rank keeps the comparator a strict weak ordering even when a
+        // callback mixes numbers and strings.
+        auto lessValue = [](Vm& vm, const VmValue& a, const VmValue& b) -> bool {
+            const bool aNumber = vmutil::isNumber(a);
+            const bool bNumber = vmutil::isNumber(b);
+            const bool aString = a.isObjKind(VmObject::KString);
+            const bool bString = b.isObjKind(VmObject::KString);
+            const int aRank = aNumber ? 0 : (aString ? 1 : 2);
+            const int bRank = bNumber ? 0 : (bString ? 1 : 2);
+            if (aRank != bRank) return aRank < bRank;
+            if (aRank == 0) return vmutil::toDouble(a) < vmutil::toDouble(b);
+            if (aRank == 1)
+                return static_cast<StringObj*>(a.obj)->value <
+                       static_cast<StringObj*>(b.obj)->value;
+            return vm.stringify(a) < vm.stringify(b);
+        };
+        auto dbParams = [](Vm& vm, VmValue* value, const Span& span,
+                           const char* fname) -> std::vector<DbParam> {
+            if (value->type != VmValue::Type::Obj ||
+                !value->isObjKind(VmObject::KArray)) {
+                vm.runtimeError(span, std::string(fname) +
+                                          "() expects an array of parameters");
+            }
+            ArrayObj* array = static_cast<ArrayObj*>(value->obj);
+            std::vector<DbParam> out;
+            for (std::size_t i = 0; i < array->items.size(); ++i)
+                out.push_back(dbParamOf(vm, array->items[i], span, fname));
+            return out;
+        };
+        auto dbHandle = [](Vm& vm, const VmValue& value, const Span& span,
+                           const char* fname) -> DbConn* {
+            if (value.type != VmValue::Type::Int)
+                vm.runtimeError(span,
+                                std::string(fname) + "() expects an integer handle");
+            DbConn* conn = vm.dbConn(value.integer);
+            if (!conn)
+                vm.runtimeError(span, std::string(fname) + "() invalid handle");
+            return conn;
+        };
+
+        // json.pretty / json.clone
+        {
+            VmValue ns = getOrMake("json");
+            vm.pushRoot(&ns);
+            vm.addNamespaceField(ns, "pretty", 1, [](Vm& vm, VmValue* args, int,
+                    const Span& span) -> VmValue {
+                std::string text = argString(vm, args, 0, "json.pretty", span);
+                return VmValue::makeObj(vm.newString(apiextra::jsonPretty(text)));
+            });
+            vm.addNamespaceField(ns, "clone", 1, [](Vm& vm, VmValue* args, int,
+                    const Span&) -> VmValue {
+                std::function<VmValue(Vm&, const VmValue&, int)> copyValue =
+                    [&](Vm& vm, const VmValue& value, int depth) -> VmValue {
+                    if (depth > 64) return VmValue::makeNil();
+                    if (!value.isObjKind(VmObject::KArray)) return value;
+                    VmValue out = VmValue::makeObj(vm.newArray());
+                    RootGuard guard(vm, out);
+                    ArrayObj* source = static_cast<ArrayObj*>(value.obj);
+                    ArrayObj* target = static_cast<ArrayObj*>(out.obj);
+                    for (std::size_t i = 0; i < source->items.size(); ++i)
+                        target->items.push_back(copyValue(vm, source->items[i], depth + 1));
+                    return out;
+                };
+                return copyValue(vm, args[0], 0);
+            });
+            vm.popRoot();
+        }
+
+        // path.abs / isAbs / relative / sep
+        {
+            VmValue ns = getOrMake("path");
+            vm.pushRoot(&ns);
+            vm.addNamespaceField(ns, "abs", 1, [](Vm& vm, VmValue* args, int,
+                    const Span& span) -> VmValue {
+                std::string path = argString(vm, args, 0, "path.abs", span);
+                return VmValue::makeObj(vm.newString(fs::absolute(path)));
+            });
+            vm.addNamespaceField(ns, "isAbs", 1, [](Vm& vm, VmValue* args, int,
+                    const Span& span) -> VmValue {
+                std::string path = argString(vm, args, 0, "path.isAbs", span);
+                return VmValue::makeBool(apiextra::pathIsAbsolute(path));
+            });
+            vm.addNamespaceField(ns, "relative", 2, [](Vm& vm, VmValue* args, int,
+                    const Span& span) -> VmValue {
+                std::string from = argString(vm, args, 0, "path.relative", span);
+                std::string to = argString(vm, args, 1, "path.relative", span);
+                return VmValue::makeObj(vm.newString(apiextra::pathRelative(from, to)));
+            });
+            vm.addNamespaceField(ns, "sep", 0, [](Vm& vm, VmValue*, int,
+                    const Span&) -> VmValue {
+                return VmValue::makeObj(vm.newString(apiextra::pathSeparator()));
+            });
+            vm.popRoot();
+        }
+
+        // url.join / url.encodeQuery
+        {
+            VmValue ns = getOrMake("url");
+            vm.pushRoot(&ns);
+            vm.addNamespaceField(ns, "join", 2, [](Vm& vm, VmValue* args, int,
+                    const Span& span) -> VmValue {
+                std::string base = argString(vm, args, 0, "url.join", span);
+                std::string relative = argString(vm, args, 1, "url.join", span);
+                return VmValue::makeObj(vm.newString(apiextra::urlJoin(base, relative)));
+            });
+            vm.addNamespaceField(ns, "encodeQuery", 1, [vmToPairs](Vm& vm,
+                    VmValue* args, int, const Span& span) -> VmValue {
+                urlutils::Pairs pairs = vmToPairs(vm, args, "url.encodeQuery", span);
+                return VmValue::makeObj(
+                    vm.newString(apiextra::encodeQuery(pairs)));
+            });
+            vm.popRoot();
+        }
+
+        // mail.validate
+        {
+            VmValue ns = getOrMake("mail");
+            vm.pushRoot(&ns);
+            vm.addNamespaceField(ns, "validate", 1, [](Vm& vm, VmValue* args, int,
+                    const Span& span) -> VmValue {
+                std::string address = argString(vm, args, 0, "mail.validate", span);
+                return VmValue::makeBool(validation::isEmail(address));
+            });
+            vm.popRoot();
+        }
+
+        // cron.once
+        {
+            VmValue ns = getOrMake("cron");
+            vm.pushRoot(&ns);
+            vm.addNamespaceField(ns, "once", 2, [intervalOf](Vm& vm, VmValue* args,
+                    int, const Span& span) -> VmValue {
+                long long ms = intervalOf(vm, args[0], "cron.once", span);
+                argCallback(vm, args, 1, "cron.once", span);
+                return VmValue::makeInt(vm.addTimer(args[1], ms, 0));
+            });
+            vm.popRoot();
+        }
+
+        // i18n.has / i18n.locale
+        {
+            VmValue ns = getOrMake("i18n");
+            vm.pushRoot(&ns);
+            vm.addNamespaceField(ns, "has", 1, [](Vm& vm, VmValue* args, int,
+                    const Span& span) -> VmValue {
+                std::string key = argString(vm, args, 0, "i18n.has", span);
+                const I18nSettings& settings = vm.config().i18n;
+                const char* locales[2] = { settings.locale.c_str(),
+                                           settings.fallback.c_str() };
+                for (int i = 0; i < 2; ++i) {
+                    if (locales[i][0] == '\0') continue;
+                    std::string path = fs::join(
+                        settings.dir, std::string(locales[i]) + ".txt");
+                    std::map<std::string, std::string> catalog =
+                        i18nutil::loadCatalog(path);
+                    if (catalog.find(key) != catalog.end())
+                        return VmValue::makeBool(true);
+                }
+                return VmValue::makeBool(false);
+            });
+            vm.addNamespaceField(ns, "locale", 0, [](Vm& vm, VmValue*, int,
+                    const Span&) -> VmValue {
+                return VmValue::makeObj(vm.newString(vm.config().i18n.locale));
+            });
+            vm.popRoot();
+        }
+
+        // test.contains / test.throws
+        {
+            VmValue ns = getOrMake("test");
+            vm.pushRoot(&ns);
+            vm.addNamespaceField(ns, "contains", 2, [](Vm& vm, VmValue* args, int,
+                    const Span& span) -> VmValue {
+                bool found = false;
+                if (args[0].isObjKind(VmObject::KString) &&
+                    args[1].isObjKind(VmObject::KString)) {
+                    std::string hay = static_cast<StringObj*>(args[0].obj)->value;
+                    std::string needle = static_cast<StringObj*>(args[1].obj)->value;
+                    found = hay.find(needle) != std::string::npos;
+                } else if (args[0].isObjKind(VmObject::KArray)) {
+                    ArrayObj* arr = static_cast<ArrayObj*>(args[0].obj);
+                    for (std::size_t i = 0; i < arr->items.size(); ++i) {
+                        if (vmutil::valuesEqual(arr->items[i], args[1])) {
+                            found = true;
+                            break;
+                        }
+                    }
+                } else {
+                    vm.runtimeError(span,
+                        "test.contains() expects a string or array");
+                }
+                if (found) return VmValue::makeBool(true);
+                vm.runtimeError(span, "test.contains failed: expected '" +
+                    vm.stringify(args[1]) + "' in '" + vm.stringify(args[0]) + "'");
+                return VmValue::makeNil();
+            });
+            vm.addNamespaceField(ns, "throws", 1, [](Vm& vm, VmValue* args, int,
+                    const Span& span) -> VmValue {
+                argCallback(vm, args, 0, "test.throws", span);
+                bool threw = false;
+                try {
+                    std::vector<VmValue> none;
+                    vm.callExternal(args[0], none);
+                } catch (const RuntimeError&) {
+                    threw = true;
+                }
+                return VmValue::makeBool(threw);
+            });
+            vm.popRoot();
+        }
+
+        // regex.test / match / replace / split
+        {
+            VmValue ns = getOrMake("regex");
+            vm.pushRoot(&ns);
+            vm.addNamespaceField(ns, "test", 2, [](Vm& vm, VmValue* args, int,
+                    const Span& span) -> VmValue {
+                std::string text = argString(vm, args, 0, "regex.test", span);
+                std::string pattern = argString(vm, args, 1, "regex.test", span);
+                std::vector<std::string> groups;
+                std::string error;
+                bool matched = apiextra::regexMatches(text, pattern, groups, error);
+                if (!error.empty())
+                    vm.runtimeError(span, "regex.test() invalid pattern: " + error);
+                return VmValue::makeBool(matched);
+            });
+            vm.addNamespaceField(ns, "match", 2, [makeStringArray](Vm& vm,
+                    VmValue* args, int, const Span& span) -> VmValue {
+                std::string text = argString(vm, args, 0, "regex.match", span);
+                std::string pattern = argString(vm, args, 1, "regex.match", span);
+                std::vector<std::string> groups;
+                std::string error;
+                bool matched = apiextra::regexMatches(text, pattern, groups, error);
+                if (!error.empty())
+                    vm.runtimeError(span, "regex.match() invalid pattern: " + error);
+                return matched ? makeStringArray(vm, groups) : VmValue::makeNil();
+            });
+            vm.addNamespaceField(ns, "replace", 3, [](Vm& vm, VmValue* args, int,
+                    const Span& span) -> VmValue {
+                std::string text = argString(vm, args, 0, "regex.replace", span);
+                std::string pattern = argString(vm, args, 1, "regex.replace", span);
+                std::string replacement = argString(vm, args, 2, "regex.replace", span);
+                std::string out;
+                std::string error;
+                if (!apiextra::regexReplace(text, pattern, replacement, out, error))
+                    vm.runtimeError(span, "regex.replace() invalid pattern: " + error);
+                return VmValue::makeObj(vm.newString(out));
+            });
+            vm.addNamespaceField(ns, "split", 2, [makeStringArray](Vm& vm,
+                    VmValue* args, int, const Span& span) -> VmValue {
+                std::string text = argString(vm, args, 0, "regex.split", span);
+                std::string pattern = argString(vm, args, 1, "regex.split", span);
+                std::vector<std::string> parts;
+                std::string error;
+                if (!apiextra::regexSplit(text, pattern, parts, error))
+                    vm.runtimeError(span, "regex.split() invalid pattern: " + error);
+                return makeStringArray(vm, parts);
+            });
+            vm.popRoot();
+        }
+
+        // cache.remember
+        {
+            VmValue ns = getOrMake("cache");
+            vm.pushRoot(&ns);
+            vm.addNamespaceField(ns, "remember", 3, [](Vm& vm, VmValue* args, int,
+                    const Span& span) -> VmValue {
+                std::string key = argString(vm, args, 0, "cache.remember", span);
+                if (args[1].type != VmValue::Type::Int)
+                    vm.runtimeError(span, "cache.remember() expects an integer ttl");
+                argCallback(vm, args, 2, "cache.remember", span);
+                std::string cached;
+                if (scriptcache::scriptCache().get(key, cached))
+                    return VmValue::makeObj(vm.newString(cached));
+                std::vector<VmValue> none;
+                VmValue computed = vm.callExternal(args[2], none);
+                cached = vm.stringify(computed);
+                scriptcache::scriptCache().set(
+                    key, cached, static_cast<int>(args[1].integer));
+                return VmValue::makeObj(vm.newString(cached));
+            });
+            vm.popRoot();
+        }
+
+        // res.file / res.download
+        {
+            VmValue ns = getOrMake("res");
+            vm.pushRoot(&ns);
+            vm.addNamespaceField(ns, "file", 1, [](Vm& vm, VmValue* args, int,
+                    const Span& span) -> VmValue {
+                std::string path = argString(vm, args, 0, "res.file", span);
+                if (!fs::isSafeRelativePath(path))
+                    vm.runtimeError(span, "res.file() path must be a safe relative path");
+                std::string data;
+                if (!fs::readFileBytes(path, data))
+                    vm.runtimeError(span, "res.file() could not read '" + path + "'");
+                vm.print(VmValue::makeObj(vm.newString(data)));
+                return VmValue::makeNil();
+            });
+            vm.addNamespaceField(ns, "download", -1, [](Vm& vm, VmValue* args,
+                    int argc, const Span& span) -> VmValue {
+                if (argc < 1 || argc > 2)
+                    vm.runtimeError(span,
+                        "res.download(path [, name]) has an invalid signature");
+                std::string path = argString(vm, args, 0, "res.download", span);
+                if (!fs::isSafeRelativePath(path))
+                    vm.runtimeError(span, "res.download() path must be a safe relative path");
+                std::string name = argc == 2
+                    ? argString(vm, args, 1, "res.download", span)
+                    : fs::filename(path);
+                std::string data;
+                if (!fs::readFileBytes(path, data))
+                    vm.runtimeError(span, "res.download() could not read '" + path + "'");
+                vm.setResponseHeader(
+                    "Content-Disposition",
+                    "attachment; filename=\"" +
+                        apiextra::contentDispositionName(name) + "\"");
+                vm.print(VmValue::makeObj(vm.newString(data)));
+                return VmValue::makeNil();
+            });
+            vm.popRoot();
+        }
+
+        // req.accepts / req.isJson
+        {
+            VmValue ns = getOrMake("req");
+            vm.pushRoot(&ns);
+            vm.addNamespaceField(ns, "accepts", 1, [headerOf](Vm& vm,
+                    VmValue* args, int, const Span& span) -> VmValue {
+                std::string type = argString(vm, args, 0, "req.accepts", span);
+                return VmValue::makeBool(apiextra::acceptsMime(
+                    headerOf(vm.requestData(), "Accept"), type));
+            });
+            vm.addNamespaceField(ns, "isJson", 0, [headerOf](Vm& vm, VmValue*,
+                    int, const Span&) -> VmValue {
+                return VmValue::makeBool(apiextra::isJsonContentType(
+                    headerOf(vm.requestData(), "Content-Type")));
+            });
+            vm.popRoot();
+        }
+
+        // fs.safeWrite
+        {
+            VmValue ns = getOrMake("fs");
+            vm.pushRoot(&ns);
+            vm.addNamespaceField(ns, "safeWrite", 2, [](Vm& vm, VmValue* args,
+                    int, const Span& span) -> VmValue {
+                std::string path = argString(vm, args, 0, "fs.safeWrite", span);
+                std::string data = argString(vm, args, 1, "fs.safeWrite", span);
+                return VmValue::makeBool(apiextra::fsSafeWrite(path, data));
+            });
+            vm.popRoot();
+        }
+
+        // db.count / db.exists / db.upsert
+        {
+            VmValue ns = getOrMake("db");
+            vm.pushRoot(&ns);
+            vm.addNamespaceField(ns, "count", -1, [dbParams, dbHandle](Vm& vm,
+                    VmValue* args, int argc, const Span& span) -> VmValue {
+                if (argc < 2 || argc > 3)
+                    vm.runtimeError(span,
+                        "db.count(db, sql [, params]) has an invalid signature");
+                DbConn* conn = dbHandle(vm, args[0], span, "db.count");
+                std::string sql = argString(vm, args, 1, "db.count", span);
+                std::vector<DbParam> params;
+                if (argc == 3) params = dbParams(vm, args + 2, span, "db.count");
+                DbResult result;
+                std::string error;
+                if (!conn->queryPrepared(sql, params, result, error))
+                    vm.runtimeError(span, "db.count() failed: " + error);
+                if (result.rows.empty() || result.rows[0].values.empty())
+                    return VmValue::makeInt(0);
+                return VmValue::makeInt(std::strtoll(
+                    result.rows[0].values[0].c_str(), NULL, 10));
+            });
+            vm.addNamespaceField(ns, "exists", -1, [dbParams, dbHandle](Vm& vm,
+                    VmValue* args, int argc, const Span& span) -> VmValue {
+                if (argc < 2 || argc > 3)
+                    vm.runtimeError(span,
+                        "db.exists(db, sql [, params]) has an invalid signature");
+                DbConn* conn = dbHandle(vm, args[0], span, "db.exists");
+                std::string sql = argString(vm, args, 1, "db.exists", span);
+                std::vector<DbParam> params;
+                if (argc == 3) params = dbParams(vm, args + 2, span, "db.exists");
+                DbResult result;
+                std::string error;
+                if (!conn->queryPrepared(sql, params, result, error))
+                    vm.runtimeError(span, "db.exists() failed: " + error);
+                return VmValue::makeBool(!result.rows.empty());
+            });
+            vm.addNamespaceField(ns, "upsert", 3, [dbHandle](Vm& vm, VmValue* args,
+                    int, const Span& span) -> VmValue {
+                DbConn* conn = dbHandle(vm, args[0], span, "db.upsert");
+                std::string table = argString(vm, args, 1, "db.upsert", span);
+                if (!apiextra::isSafeSqlIdentifier(table))
+                    vm.runtimeError(span, "db.upsert() unsafe table name");
+                ArrayObj* pairs = argArray(vm, args, 2, "db.upsert", span);
+                std::vector<std::string> columns;
+                std::vector<DbParam> params;
+                for (std::size_t i = 0; i < pairs->items.size(); ++i) {
+                    if (!pairs->items[i].isObjKind(VmObject::KArray))
+                        vm.runtimeError(span,
+                            "db.upsert() expects an array of [column, value] pairs");
+                    ArrayObj* pair = static_cast<ArrayObj*>(pairs->items[i].obj);
+                    if (pair->items.size() != 2 ||
+                        !pair->items[0].isObjKind(VmObject::KString))
+                        vm.runtimeError(span,
+                            "db.upsert() expects an array of [column, value] pairs");
+                    std::string column =
+                        static_cast<StringObj*>(pair->items[0].obj)->value;
+                    if (!apiextra::isSafeSqlIdentifier(column))
+                        vm.runtimeError(span, "db.upsert() unsafe column name");
+                    columns.push_back(column);
+                    params.push_back(dbParamOf(vm, pair->items[1], span, "db.upsert"));
+                }
+                if (columns.empty())
+                    vm.runtimeError(span, "db.upsert() expects at least one column");
+                std::string error;
+                if (!conn->execPrepared(apiextra::upsertSql(table, columns),
+                                        params, &error))
+                    vm.runtimeError(span, "db.upsert() failed: " + error);
+                return VmValue::makeInt(conn->changes());
+            });
+            vm.popRoot();
+        }
+
+        // arr.sortBy / uniqueBy / min / max
+        {
+            VmValue ns = getOrMake("arr");
+            vm.pushRoot(&ns);
+            vm.addNamespaceField(ns, "sortBy", 2, [lessValue](Vm& vm, VmValue* args,
+                    int, const Span& span) -> VmValue {
+                ArrayObj* items = argArray(vm, args, 0, "arr.sortBy", span);
+                argCallback(vm, args, 1, "arr.sortBy", span);
+                // Keep every callback key reachable from a rooted array while
+                // later callbacks may trigger a cycle. Only indices travel in
+                // the sort vector, so no raw key is left unrooted.
+                VmValue keys = VmValue::makeObj(vm.newArray());
+                RootGuard keysGuard(vm, keys);
+                ArrayObj* keyArray = static_cast<ArrayObj*>(keys.obj);
+                std::vector<std::pair<std::size_t, VmValue> > keyed;
+                for (std::size_t i = 0; i < items->items.size(); ++i) {
+                    std::vector<VmValue> callArgs(1, items->items[i]);
+                    keyArray->items.push_back(vm.callExternal(args[1], callArgs));
+                    keyed.push_back(std::make_pair(i, items->items[i]));
+                }
+                std::stable_sort(keyed.begin(), keyed.end(),
+                    [&](const std::pair<std::size_t, VmValue>& a,
+                        const std::pair<std::size_t, VmValue>& b) {
+                        return lessValue(vm, keyArray->items[a.first],
+                                             keyArray->items[b.first]);
+                    });
+                VmValue out = VmValue::makeObj(vm.newArray());
+                RootGuard guard(vm, out);
+                ArrayObj* result = static_cast<ArrayObj*>(out.obj);
+                for (std::size_t i = 0; i < keyed.size(); ++i)
+                    result->items.push_back(keyed[i].second);
+                return out;
+            });
+            vm.addNamespaceField(ns, "uniqueBy", 2, [](Vm& vm, VmValue* args,
+                    int, const Span& span) -> VmValue {
+                ArrayObj* items = argArray(vm, args, 0, "arr.uniqueBy", span);
+                argCallback(vm, args, 1, "arr.uniqueBy", span);
+                std::vector<std::string> seen;
+                VmValue out = VmValue::makeObj(vm.newArray());
+                RootGuard guard(vm, out);
+                ArrayObj* result = static_cast<ArrayObj*>(out.obj);
+                for (std::size_t i = 0; i < items->items.size(); ++i) {
+                    std::vector<VmValue> callArgs(1, items->items[i]);
+                    std::string key = vm.stringify(vm.callExternal(args[1], callArgs));
+                    bool duplicate = false;
+                    for (std::size_t j = 0; j < seen.size(); ++j) {
+                        if (seen[j] == key) { duplicate = true; break; }
+                    }
+                    if (!duplicate) {
+                        seen.push_back(key);
+                        result->items.push_back(items->items[i]);
+                    }
+                }
+                return out;
+            });
+            auto pickExtreme = [lessValue](Vm& vm, VmValue* args, int argc,
+                    const Span& span, bool wantMax) -> VmValue {
+                const char* fname = wantMax ? "arr.max" : "arr.min";
+                if (argc < 1 || argc > 2)
+                    vm.runtimeError(span, std::string(fname) +
+                                              "(array [, fn]) has an invalid signature");
+                ArrayObj* items = argArray(vm, args, 0, fname, span);
+                if (argc == 2) argCallback(vm, args, 1, fname, span);
+                if (items->items.empty()) return VmValue::makeNil();
+                std::size_t best = 0;
+                for (std::size_t i = 1; i < items->items.size(); ++i) {
+                    VmValue a = items->items[i];
+                    VmValue b = items->items[best];
+                    if (argc == 2) {
+                        std::vector<VmValue> ca(1, a), cb(1, b);
+                        a = vm.callExternal(args[1], ca);
+                        RootGuard aGuard(vm, a);
+                        b = vm.callExternal(args[1], cb);
+                        RootGuard bGuard(vm, b);
+                    }
+                    const bool lower = lessValue(vm, a, b);
+                    if (wantMax ? lessValue(vm, b, a) : lower) best = i;
+                }
+                return items->items[best];
+            };
+            vm.addNamespaceField(ns, "min", -1, [pickExtreme](Vm& vm, VmValue* args,
+                    int argc, const Span& span) -> VmValue {
+                return pickExtreme(vm, args, argc, span, false);
+            });
+            vm.addNamespaceField(ns, "max", -1, [pickExtreme](Vm& vm, VmValue* args,
+                    int argc, const Span& span) -> VmValue {
+                return pickExtreme(vm, args, argc, span, true);
+            });
+            vm.popRoot();
+        }
+
+        // ws.roomClients / ws.disconnect
+        {
+            VmValue ns = getOrMake("ws");
+            vm.pushRoot(&ns);
+            vm.addNamespaceField(ns, "roomClients", 1, [](Vm& vm, VmValue* args,
+                    int, const Span& span) -> VmValue {
+                std::string room = argString(vm, args, 0, "ws.roomClients", span);
+                std::vector<long long> ids = server::ws::room(room);
+                VmValue out = VmValue::makeObj(vm.newArray());
+                RootGuard guard(vm, out);
+                ArrayObj* arr = static_cast<ArrayObj*>(out.obj);
+                for (std::size_t i = 0; i < ids.size(); ++i)
+                    arr->items.push_back(VmValue::makeInt(ids[i]));
+                return out;
+            });
+            vm.addNamespaceField(ns, "disconnect", 1, [](Vm& vm, VmValue* args,
+                    int, const Span& span) -> VmValue {
+                if (args[0].type != VmValue::Type::Int)
+                    vm.runtimeError(span, "ws.disconnect() handle must be an integer");
+                return VmValue::makeBool(server::ws::disconnect(args[0].integer));
+            });
+            vm.popRoot();
+        }
+
+        // crypto.pbkdf2 / aesEncrypt / aesDecrypt
+        {
+            VmValue ns = getOrMake("crypto");
+            vm.pushRoot(&ns);
+            vm.addNamespaceField(ns, "pbkdf2", -1, [](Vm& vm, VmValue* args,
+                    int argc, const Span& span) -> VmValue {
+                if (argc < 2 || argc > 4)
+                    vm.runtimeError(span,
+                        "crypto.pbkdf2(password, salt [, iterations [, length]]) has an invalid signature");
+                std::string password = argString(vm, args, 0, "crypto.pbkdf2", span);
+                std::string salt = argString(vm, args, 1, "crypto.pbkdf2", span);
+                long long iterations = 100000;
+                long long length = 32;
+                if (argc >= 3) {
+                    if (args[2].type != VmValue::Type::Int)
+                        vm.runtimeError(span,
+                            "crypto.pbkdf2() iterations must be an integer");
+                    iterations = args[2].integer;
+                }
+                if (argc == 4) {
+                    if (args[3].type != VmValue::Type::Int)
+                        vm.runtimeError(span,
+                            "crypto.pbkdf2() length must be an integer");
+                    length = args[3].integer;
+                }
+                std::string out;
+                if (!cryptoextra::pbkdf2Hex(password, salt, iterations, length, out))
+                    vm.runtimeError(span,
+                        "crypto.pbkdf2() expects iterations in 1..1000000 and length in 1..1024");
+                return VmValue::makeObj(vm.newString(out));
+            });
+            vm.addNamespaceField(ns, "aesEncrypt", 2, [](Vm& vm, VmValue* args,
+                    int, const Span& span) -> VmValue {
+                std::string plain = argString(vm, args, 0, "crypto.aesEncrypt", span);
+                std::string key = argString(vm, args, 1, "crypto.aesEncrypt", span);
+                std::string out;
+                if (!cryptoextra::aesGcmEncrypt(plain, key, out))
+                    vm.runtimeError(span,
+                        "crypto.aesEncrypt() expects a hex key of 16, 24 or 32 bytes");
+                return VmValue::makeObj(vm.newString(out));
+            });
+            vm.addNamespaceField(ns, "aesDecrypt", 2, [](Vm& vm, VmValue* args,
+                    int, const Span& span) -> VmValue {
+                std::string payload = argString(vm, args, 0, "crypto.aesDecrypt", span);
+                std::string key = argString(vm, args, 1, "crypto.aesDecrypt", span);
+                std::string out;
+                if (!cryptoextra::aesGcmDecrypt(payload, key, out))
+                    vm.runtimeError(span,
+                        "crypto.aesDecrypt() could not decrypt the payload");
+                return VmValue::makeObj(vm.newString(out));
+            });
+            vm.popRoot();
+        }
+
+        // tpl.render
+        {
+            VmValue ns = getOrMake("tpl");
+            vm.pushRoot(&ns);
+            vm.addNamespaceField(ns, "render", 2, [vmToPairs](Vm& vm, VmValue* args,
+                    int, const Span& span) -> VmValue {
+                std::string source = argString(vm, args, 0, "tpl.render", span);
+                urlutils::Pairs pairs = vmToPairs(vm, args + 1, "tpl.render", span);
+                tpltext::Values values;
+                for (std::size_t i = 0; i < pairs.size(); ++i)
+                    values.push_back(pairs[i]);
+                return VmValue::makeObj(
+                    vm.newString(tpltext::render(source, values)));
+            });
+            vm.popRoot();
+        }
+
+        // upload.meta
+        {
+            VmValue ns = getOrMake("upload");
+            vm.pushRoot(&ns);
+            vm.addNamespaceField(ns, "meta", 1, [pairsToVm](Vm& vm, VmValue* args,
+                    int, const Span& span) -> VmValue {
+                std::string name = argString(vm, args, 0, "upload.meta", span);
+                const std::vector<RequestData::FilePart>& files =
+                    vm.requestData().files;
+                for (std::size_t i = 0; i < files.size(); ++i) {
+                    if (files[i].name != name) continue;
+                    urlutils::Pairs pairs;
+                    pairs.push_back(std::make_pair(
+                        std::string("filename"), files[i].filename));
+                    pairs.push_back(std::make_pair(
+                        std::string("contentType"), files[i].contentType));
+                    pairs.push_back(std::make_pair(
+                        std::string("size"), std::to_string(files[i].data.size())));
+                    return pairsToVm(vm, pairs);
+                }
+                return VmValue::makeNil();
+            });
+            vm.popRoot();
+        }
     }
 }
 

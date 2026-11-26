@@ -22,6 +22,9 @@ std::vector<long long> clients();
 bool joinRoom(long long handle, const std::string& room);
 bool leaveRoom(long long handle, const std::string& room);
 std::vector<long long> room(const std::string& name);
+// Sends a WebSocket close frame, drops all room memberships and removes the
+// client from the hub. Returns false for an unknown handle.
+bool disconnect(long long handle);
 
 } // namespace ws
 } // namespace server

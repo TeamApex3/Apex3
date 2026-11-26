@@ -267,6 +267,26 @@ std::vector<long long> room(const std::string& name) {
     return it == wsRooms.end() ? std::vector<long long>() : it->second;
 }
 
+bool disconnect(long long handle) {
+    net::Handle sock = static_cast<net::Handle>(0);
+    void* ssl = NULL;
+    bool found = false;
+    {
+        std::lock_guard<std::mutex> lock(wsMutex);
+        for (std::size_t i = 0; i < wsClients.size(); ++i) {
+            if (wsClients[i].id != handle) continue;
+            sock = wsClients[i].sock;
+            ssl = wsClients[i].ssl;
+            found = true;
+            break;
+        }
+    }
+    if (!found) return false;
+    wsSendClose(sock, ssl);
+    wsRemoveClient(sock);
+    return true;
+}
+
 } // namespace ws
 
 namespace {

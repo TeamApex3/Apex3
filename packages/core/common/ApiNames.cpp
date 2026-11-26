@@ -280,6 +280,27 @@ const char* const kCanonicalNames[] = {
     "conv.str", "conv.int", "conv.len",
     "err.make", "err.type", "err.range",
     "test.eq", "test.ok", "test.no", "test.fail",
+
+    // Phase 42 — `konu.eylem` API expansion. Canonical-only: no legacy spelling
+    // exists, so both engines register the exact names listed here.
+    "json.pretty", "json.clone",
+    "path.abs", "path.isAbs", "path.relative", "path.sep",
+    "url.join", "url.encodeQuery",
+    "mail.validate",
+    "cron.once",
+    "i18n.has", "i18n.locale",
+    "test.contains", "test.throws",
+    "regex.test", "regex.match", "regex.replace", "regex.split",
+    "cache.remember",
+    "res.file", "res.download",
+    "req.accepts", "req.isJson",
+    "fs.safeWrite",
+    "db.count", "db.exists", "db.upsert",
+    "arr.sortBy", "arr.uniqueBy", "arr.min", "arr.max",
+    "ws.roomClients", "ws.disconnect",
+    "crypto.pbkdf2", "crypto.aesEncrypt", "crypto.aesDecrypt",
+    "tpl.render",
+    "upload.meta",
 };
 const int kCanonicalNameCount =
     static_cast<int>(sizeof(kCanonicalNames) / sizeof(kCanonicalNames[0]));
