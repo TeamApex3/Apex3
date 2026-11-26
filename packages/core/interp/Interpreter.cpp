@@ -13,6 +13,7 @@
 #include <cmath>
 
 #include "common/ApiExtraUtils.h"
+#include "common/ApiMoreUtils.h"
 #include "common/ApiNames.h"
 #include "common/Cache.h"
 #include "common/CryptoExtra.h"
@@ -774,6 +775,13 @@ bool Interpreter::runDueTimers() {
 }
 
 bool Interpreter::hasTimers() const { return !timers_.empty(); }
+
+std::vector<std::pair<int, int> > Interpreter::timerSnapshot() const {
+    std::vector<std::pair<int, int> > out;
+    for (std::size_t i = 0; i < timers_.size(); ++i)
+        out.push_back(std::make_pair(timers_[i].id, timers_[i].period));
+    return out;
+}
 
 void Interpreter::installSysNamespace() {
     auto makeNamespace = [](const char* name, bool processAlias) {
@@ -1998,9 +2006,8 @@ void Interpreter::installExtendedNamespaces() {
         std::string text;
         if (!tpltext::readTemplate(interp.config().templates.dir, *args[0].text, text))
             interp.runtimeError(span, "tpl.partial() could not read '" + *args[0].text + "'");
-        return Value::makeString(
-            tpltext::render(text, args.size() == 2 ? toPairs(interp, args[1])
-                                                   : tpltext::Values()));
+        return Value::makeString(tpltext::render(text, apimore::templateValues(
+            args.size() == 2 ? toPairs(interp, args[1]) : tpltext::Values())));
     });
     add(tplNs, "layout", -1, [toPairs](Interpreter& interp,
                                        std::vector<Value>& args,
@@ -2016,7 +2023,8 @@ void Interpreter::installExtendedNamespaces() {
             args.size() == 3 ? toPairs(interp, args[2]) : tpltext::Values();
         values.push_back(std::make_pair(std::string("content"),
                                         interp.stringify(args[1])));
-        return Value::makeString(tpltext::render(text, values));
+        return Value::makeString(
+            tpltext::render(text, apimore::templateValues(values)));
     });
     globals_->define("tpl", Value::makeNamespace(tplNs));
 
@@ -3921,7 +3929,8 @@ void Interpreter::installDerivedApiNamespaces() {
             std::string source = strArg(interp, args, 0, "tpl.render", span);
             tpltext::Values values =
                 valueToPairs(interp, args[1], "tpl.render", span);
-            return Value::makeString(tpltext::render(source, values));
+            return Value::makeString(
+                tpltext::render(source, apimore::templateValues(values)));
         });
 
         // upload.meta
@@ -3941,6 +3950,555 @@ void Interpreter::installDerivedApiNamespaces() {
                 return pairsToValue(pairs);
             }
             return Value::makeNil();
+        });
+    }
+
+    // ---- Phase 44: remaining canonical `konu.eylem` APIs ------------------
+    // Mirrored in registerDerivedApiNamespaces() with identical arities,
+    // validation order and error strings. All algorithms live in
+    // common/ApiMoreUtils.h so the two engines cannot drift.
+    {
+        auto intArg = [](Interpreter& interp, const Value& value,
+                         const char* fname, const Span& span) -> long long {
+            if (value.type != Value::Type::Int)
+                interp.runtimeError(span, std::string(fname) + "() expects an integer");
+            return value.integer;
+        };
+        auto valueArray = [](const std::vector<Value>& items) -> Value {
+            return Value::makeArray(std::make_shared<std::vector<Value> >(items));
+        };
+        auto stringArray = [](const std::vector<std::string>& items) -> Value {
+            std::shared_ptr<std::vector<Value> > out =
+                std::make_shared<std::vector<Value> >();
+            for (std::size_t i = 0; i < items.size(); ++i)
+                out->push_back(Value::makeString(items[i]));
+            return Value::makeArray(out);
+        };
+        auto dbParams = [](Interpreter& interp, const Value& value,
+                           const Span& span, const char* fname) -> std::vector<DbParam> {
+            if (value.type != Value::Type::Array)
+                interp.runtimeError(span,
+                                    std::string(fname) + "() expects an array of parameters");
+            std::vector<DbParam> out;
+            const std::vector<Value>& items = *value.array;
+            for (std::size_t i = 0; i < items.size(); ++i)
+                out.push_back(dbParamOf(interp, items[i], span, fname));
+            return out;
+        };
+        auto dbHandle = [](Interpreter& interp, const Value& value,
+                           const Span& span, const char* fname) -> DbConn* {
+            if (value.type != Value::Type::Int)
+                interp.runtimeError(span,
+                                    std::string(fname) + "() expects an integer handle");
+            DbConn* conn = interp.dbConn(value.integer);
+            if (!conn)
+                interp.runtimeError(span, std::string(fname) + "() invalid handle");
+            return conn;
+        };
+        auto dbRowsValue = [](const DbResult& result) -> Value {
+            std::shared_ptr<std::vector<Value> > out =
+                std::make_shared<std::vector<Value> >();
+            std::shared_ptr<std::vector<Value> > header =
+                std::make_shared<std::vector<Value> >();
+            for (std::size_t i = 0; i < result.header.size(); ++i)
+                header->push_back(Value::makeString(result.header[i]));
+            out->push_back(Value::makeArray(header));
+            for (std::size_t r = 0; r < result.rows.size(); ++r) {
+                std::shared_ptr<std::vector<Value> > row =
+                    std::make_shared<std::vector<Value> >();
+                for (std::size_t c = 0; c < result.rows[r].values.size(); ++c)
+                    row->push_back(Value::makeString(result.rows[r].values[c]));
+                out->push_back(Value::makeArray(row));
+            }
+            return Value::makeArray(out);
+        };
+
+        // req.input / req.all / req.headers / req.cookies
+        add(getOrMake("req"), "input", 1, [strArg](Interpreter& interp,
+                std::vector<Value>& args, const Span& span) -> Value {
+            const std::string key = strArg(interp, args, 0, "req.input", span);
+            const RequestData& req = interp.requestData();
+            for (std::size_t i = 0; i < req.form.size(); ++i)
+                if (req.form[i].first == key) return Value::makeString(req.form[i].second);
+            for (std::size_t i = 0; i < req.params.size(); ++i)
+                if (req.params[i].first == key) return Value::makeString(req.params[i].second);
+            return Value::makeNil();
+        });
+        add(getOrMake("req"), "all", 0, [pairsToValue](Interpreter& interp,
+                std::vector<Value>&, const Span&) -> Value {
+            urlutils::Pairs out;
+            const RequestData& req = interp.requestData();
+            for (std::size_t i = 0; i < req.params.size(); ++i)
+                out.push_back(req.params[i]);
+            for (std::size_t i = 0; i < req.form.size(); ++i) {
+                bool replaced = false;
+                for (std::size_t j = 0; j < out.size(); ++j) {
+                    if (out[j].first == req.form[i].first) {
+                        out[j].second = req.form[i].second;
+                        replaced = true;
+                        break;
+                    }
+                }
+                if (!replaced) out.push_back(req.form[i]);
+            }
+            return pairsToValue(out);
+        });
+        add(getOrMake("req"), "headers", 0, [pairsToValue](Interpreter& interp,
+                std::vector<Value>&, const Span&) -> Value {
+            urlutils::Pairs out;
+            const std::vector<std::pair<std::string, std::string> >& headers =
+                interp.requestData().headers;
+            for (std::size_t i = 0; i < headers.size(); ++i) out.push_back(headers[i]);
+            return pairsToValue(out);
+        });
+        add(getOrMake("req"), "cookies", 0, [pairsToValue](Interpreter& interp,
+                std::vector<Value>&, const Span&) -> Value {
+            urlutils::Pairs out;
+            const std::map<std::string, std::string>& cookies =
+                interp.requestData().cookies;
+            for (std::map<std::string, std::string>::const_iterator it = cookies.begin();
+                 it != cookies.end(); ++it)
+                out.push_back(*it);
+            return pairsToValue(out);
+        });
+
+        // res.render / res.noCache / res.clearCookie / res.securityHeaders
+        add(getOrMake("res"), "render", 2, [strArg, valueToPairs](Interpreter& interp,
+                std::vector<Value>& args, const Span& span) -> Value {
+            const std::string name = strArg(interp, args, 0, "res.render", span);
+            const urlutils::Pairs pairs =
+                valueToPairs(interp, args[1], "res.render", span);
+            std::string source;
+            if (!apimore::readSafeTemplate(interp.config().templates.dir, name, source))
+                return Value::makeBool(false);
+            interp.out_ << tpltext::render(
+                source, apimore::templateValues(pairs));
+            return Value::makeBool(true);
+        });
+        add(getOrMake("res"), "noCache", 0, [](Interpreter& interp,
+                std::vector<Value>&, const Span&) -> Value {
+            interp.setResponseHeader("Cache-Control", "no-store, no-cache, must-revalidate");
+            interp.setResponseHeader("Pragma", "no-cache");
+            interp.setResponseHeader("Expires", "0");
+            return Value::makeBool(true);
+        });
+        add(getOrMake("res"), "clearCookie", 1, [strArg](Interpreter& interp,
+                std::vector<Value>& args, const Span& span) -> Value {
+            const std::string name = strArg(interp, args, 0, "res.clearCookie", span);
+            if (!apiextra::isSafeSqlIdentifier(name))
+                interp.runtimeError(span, "res.clearCookie() expects a safe cookie name");
+            interp.setResponseHeader("Set-Cookie",
+                name + "=; Path=/; Max-Age=0; HttpOnly; SameSite=Lax");
+            return Value::makeBool(true);
+        });
+        add(getOrMake("res"), "securityHeaders", 0, [](Interpreter& interp,
+                std::vector<Value>&, const Span&) -> Value {
+            interp.setResponseHeader("X-Content-Type-Options", "nosniff");
+            interp.setResponseHeader("X-Frame-Options", "DENY");
+            interp.setResponseHeader("Referrer-Policy", "no-referrer");
+            interp.setResponseHeader("Content-Security-Policy", "default-src 'self'");
+            return Value::makeBool(true);
+        });
+
+        // app.health / app.metrics / app.setting / app.debug
+        add(getOrMake("app"), "health", 0, [pairsToValue](Interpreter&,
+                std::vector<Value>&, const Span&) -> Value {
+            urlutils::Pairs out;
+            out.push_back(std::make_pair(std::string("status"), std::string("ok")));
+            out.push_back(std::make_pair(std::string("version"),
+                                         std::string(APEX3_VERSION)));
+            out.push_back(std::make_pair(std::string("platform"),
+                                         platform::name()));
+            return pairsToValue(out);
+        });
+        add(getOrMake("app"), "metrics", 0, [pairsToValue](Interpreter&,
+                std::vector<Value>&, const Span&) -> Value {
+            return pairsToValue(apimore::metricsSnapshot());
+        });
+        add(getOrMake("app"), "setting", 1, [strArg](Interpreter& interp,
+                std::vector<Value>& args, const Span& span) -> Value {
+            const std::string key = strArg(interp, args, 0, "app.setting", span);
+            const Config& config = interp.config();
+            std::string value;
+            bool found = true;
+            if (key == "server.host") value = config.server.host;
+            else if (key == "server.port") value = std::to_string(config.server.port);
+            else if (key == "server.root") value = config.server.root;
+            else if (key == "server.identity") value = config.server.identity ? "true" : "false";
+            else if (key == "server.live") value = config.server.live ? "true" : "false";
+            else if (key == "session.enabled") value = config.session.enabled ? "true" : "false";
+            else if (key == "session.cookieName") value = config.session.cookieName;
+            else if (key == "session.maxAge") value = std::to_string(config.session.maxAge);
+            else if (key == "i18n.locale") value = config.i18n.locale;
+            else if (key == "i18n.fallback") value = config.i18n.fallback;
+            else if (key == "mail.from") value = config.mail.from;
+            else if (key == "templates.dir") value = config.templates.dir;
+            else if (key == "upload.dir") value = config.security.uploadDir;
+            else found = false;
+            return found ? Value::makeString(value) : Value::makeNil();
+        });
+        add(getOrMake("app"), "debug", 0, [](Interpreter& interp,
+                std::vector<Value>&, const Span&) -> Value {
+            const Config& config = interp.config();
+            return Value::makeBool(config.server.live || config.errors.detail == "always");
+        });
+
+        // check.validate / html.sanitize
+        add(getOrMake("check"), "validate", 2, [valueToPairs, pairsToValue](
+                Interpreter& interp, std::vector<Value>& args,
+                const Span& span) -> Value {
+            const urlutils::Pairs rules = valueToPairs(interp, args[0], "check.validate", span);
+            const urlutils::Pairs values = valueToPairs(interp, args[1], "check.validate", span);
+            urlutils::Pairs errors;
+            apimore::validateFields(rules, values, errors);
+            return pairsToValue(errors);
+        });
+        add(getOrMake("html"), "sanitize", 1, [strArg](Interpreter& interp,
+                std::vector<Value>& args, const Span& span) -> Value {
+            return Value::makeString(apimore::htmlSanitize(
+                strArg(interp, args, 0, "html.sanitize", span)));
+        });
+
+        // db.paginate / db.execMany
+        add(getOrMake("db"), "paginate", 4, [dbHandle, strArg, intArg, dbRowsValue,
+                pairsToValue](Interpreter& interp, std::vector<Value>& args,
+                const Span& span) -> Value {
+            DbConn* conn = dbHandle(interp, args[0], span, "db.paginate");
+            const std::string sql = strArg(interp, args, 1, "db.paginate", span);
+            const long long page = intArg(interp, args[2], "db.paginate", span);
+            const long long perPage = intArg(interp, args[3], "db.paginate", span);
+            apimore::PageResult result;
+            if (!apimore::paginate(conn, sql, page, perPage, result))
+                interp.runtimeError(span, "db.paginate() failed: " + result.error);
+            urlutils::Pairs out;
+            out.push_back(std::make_pair(std::string("total"), std::to_string(result.total)));
+            out.push_back(std::make_pair(std::string("page"), std::to_string(result.page)));
+            out.push_back(std::make_pair(std::string("perPage"), std::to_string(result.perPage)));
+            out.push_back(std::make_pair(std::string("pages"), std::to_string(result.pages)));
+            const Value meta = pairsToValue(out); // deterministic key order
+            std::shared_ptr<std::vector<Value> > rows = std::make_shared<std::vector<Value> >();
+            rows->push_back(meta);
+            rows->push_back(dbRowsValue(result.rows));
+            return Value::makeArray(rows);
+        });
+        add(getOrMake("db"), "execMany", 3, [dbHandle, strArg, arrayArg, dbParams](
+                Interpreter& interp, std::vector<Value>& args,
+                const Span& span) -> Value {
+            DbConn* conn = dbHandle(interp, args[0], span, "db.execMany");
+            const std::string sql = strArg(interp, args, 1, "db.execMany", span);
+            const std::shared_ptr<std::vector<Value> > batches =
+                arrayArg(interp, args, 2, "db.execMany", span);
+            std::vector<std::vector<DbParam> > all;
+            for (std::size_t i = 0; i < batches->size(); ++i)
+                all.push_back(dbParams(interp, (*batches)[i], span, "db.execMany"));
+            std::string error;
+            long long changed = 0;
+            if (!apimore::execMany(conn, sql, all, error, changed))
+                interp.runtimeError(span, "db.execMany() failed: " + error);
+            return Value::makeInt(changed);
+        });
+
+        // log.with
+        add(getOrMake("log"), "with", 2, [valueToPairs, strArg](Interpreter& interp,
+                std::vector<Value>& args, const Span& span) -> Value {
+            const urlutils::Pairs context = valueToPairs(interp, args[0], "log.with", span);
+            const std::string message = strArg(interp, args, 1, "log.with", span);
+            interp.out_ << apimore::logLine(context, message) << '\n';
+            return Value::makeBool(true);
+        });
+
+        // arr.pluck / arr.indexBy
+        add(getOrMake("arr"), "pluck", 2, [strArg, arrayArg, valueArray](
+                Interpreter& interp, std::vector<Value>& args,
+                const Span& span) -> Value {
+            const std::shared_ptr<std::vector<Value> > rows =
+                arrayArg(interp, args, 0, "arr.pluck", span);
+            const std::string key = strArg(interp, args, 1, "arr.pluck", span);
+            std::vector<Value> out;
+            for (std::size_t i = 0; i < rows->size(); ++i) {
+                const Value& row = (*rows)[i];
+                out.push_back(Value::makeNil());
+                if (row.type != Value::Type::Array) continue;
+                for (std::size_t j = 0; j < row.array->size(); ++j) {
+                    const Value& pair = (*row.array)[j];
+                    if (pair.type == Value::Type::Array && pair.array->size() >= 2 &&
+                        (*pair.array)[0].type == Value::Type::String &&
+                        *(*pair.array)[0].text == key) {
+                        out.back() = (*pair.array)[1];
+                        break;
+                    }
+                }
+            }
+            return valueArray(out);
+        });
+        add(getOrMake("arr"), "indexBy", 2, [strArg, arrayArg, valueArray](
+                Interpreter& interp, std::vector<Value>& args,
+                const Span& span) -> Value {
+            const std::shared_ptr<std::vector<Value> > rows =
+                arrayArg(interp, args, 0, "arr.indexBy", span);
+            const std::string key = strArg(interp, args, 1, "arr.indexBy", span);
+            std::vector<Value> out;
+            for (std::size_t i = 0; i < rows->size(); ++i) {
+                const Value& row = (*rows)[i];
+                if (row.type != Value::Type::Array) continue;
+                for (std::size_t j = 0; j < row.array->size(); ++j) {
+                    const Value& pair = (*row.array)[j];
+                    if (pair.type == Value::Type::Array && pair.array->size() >= 2 &&
+                        (*pair.array)[0].type == Value::Type::String &&
+                        *(*pair.array)[0].text == key) {
+                        std::shared_ptr<std::vector<Value> > entry =
+                            std::make_shared<std::vector<Value> >();
+                        entry->push_back(
+                            Value::makeString(interp.stringify((*pair.array)[1])));
+                        entry->push_back(row);
+                        out.push_back(Value::makeArray(entry));
+                        break;
+                    }
+                }
+            }
+            return valueArray(out);
+        });
+
+        // json.path
+        add(getOrMake("json"), "path", 2, [strArg](Interpreter& interp,
+                std::vector<Value>& args, const Span& span) -> Value {
+            const std::string text = strArg(interp, args, 0, "json.path", span);
+            const std::string path = strArg(interp, args, 1, "json.path", span);
+            std::string out;
+            if (!apimore::jsonPath(text, path, out)) return Value::makeNil();
+            return Value::makeString(out);
+        });
+
+        // i18n.plural / i18n.formatDate
+        add(getOrMake("i18n"), "plural", 2, [strArg, intArg](Interpreter& interp,
+                std::vector<Value>& args, const Span& span) -> Value {
+            const std::string key = strArg(interp, args, 0, "i18n.plural", span);
+            const long long count = intArg(interp, args[1], "i18n.plural", span);
+            const I18nSettings& settings = interp.config().i18n;
+            i18nutil::Values variables;
+            variables.push_back(std::make_pair(std::string("count"), std::to_string(count)));
+            const std::string key2 = apimore::pluralKey(key, count);
+            std::string text = apimore::translate(
+                settings.dir, settings.locale, settings.fallback, key2, variables);
+            if (text == key2 && key2 != key)
+                text = apimore::translate(settings.dir, settings.locale,
+                                          settings.fallback, key, variables);
+            return Value::makeString(text);
+        });
+        add(getOrMake("i18n"), "formatDate", -1, [intArg, strArg](Interpreter& interp,
+                std::vector<Value>& args, const Span& span) -> Value {
+            if (args.size() < 1 || args.size() > 2)
+                interp.runtimeError(span,
+                    "i18n.formatDate(epoch [, format]) has an invalid signature");
+            const long long epoch = intArg(interp, args[0], "i18n.formatDate", span);
+            std::string format = "%Y-%m-%d";
+            if (args.size() == 2)
+                format = strArg(interp, args, 1, "i18n.formatDate", span);
+            std::string out;
+            if (!apimore::formatDate(epoch, format, out))
+                interp.runtimeError(span, "i18n.formatDate() could not format the date");
+            return Value::makeString(out);
+        });
+
+        // crypto.jwtSign / crypto.jwtVerify / crypto.randomInt
+        add(getOrMake("crypto"), "jwtSign", 2, [strArg](Interpreter& interp,
+                std::vector<Value>& args, const Span& span) -> Value {
+            const std::string payload = strArg(interp, args, 0, "crypto.jwtSign", span);
+            const std::string key = strArg(interp, args, 1, "crypto.jwtSign", span);
+            std::string token;
+            apimore::jwtSign(payload, key, token);
+            return Value::makeString(token);
+        });
+        add(getOrMake("crypto"), "jwtVerify", 2, [strArg](Interpreter& interp,
+                std::vector<Value>& args, const Span& span) -> Value {
+            const std::string token = strArg(interp, args, 0, "crypto.jwtVerify", span);
+            const std::string key = strArg(interp, args, 1, "crypto.jwtVerify", span);
+            std::string payload;
+            return Value::makeBool(apimore::jwtVerify(token, key, payload));
+        });
+        add(getOrMake("crypto"), "randomInt", 1, [intArg](Interpreter& interp,
+                std::vector<Value>& args, const Span& span) -> Value {
+            const long long max = intArg(interp, args[0], "crypto.randomInt", span);
+            if (max <= 0)
+                interp.runtimeError(span, "crypto.randomInt() expects a positive maximum");
+            return Value::makeInt(apimore::randomInt(max));
+        });
+
+        // mail.queue / mail.template / mail.attach
+        add(getOrMake("mail"), "queue", 1, [valueToPairs](Interpreter& interp,
+                std::vector<Value>& args, const Span& span) -> Value {
+            const urlutils::Pairs options = valueToPairs(interp, args[0], "mail.queue", span);
+            return Value::makeBool(apimore::enqueueMail(options));
+        });
+        add(getOrMake("mail"), "template", 2, [strArg, valueToPairs](
+                Interpreter& interp, std::vector<Value>& args,
+                const Span& span) -> Value {
+            const std::string name = strArg(interp, args, 0, "mail.template", span);
+            const urlutils::Pairs options = valueToPairs(interp, args[1], "mail.template", span);
+            std::string source;
+            if (!apimore::readSafeTemplate(interp.config().templates.dir, name, source))
+                return Value::makeBool(false);
+            const std::string body = tpltext::render(
+                source, apimore::templateValues(options));
+            mail::Message message;
+            for (std::size_t i = 0; i < options.size(); ++i) {
+                if (options[i].first == "to") message.to = options[i].second;
+                else if (options[i].first == "from") message.from = options[i].second;
+                else if (options[i].first == "subject") message.subject = options[i].second;
+            }
+            message.body = body;
+            return Value::makeBool(mail::sendMessage(interp.config().mail, message).ok);
+        });
+        add(getOrMake("mail"), "attach", 1, [valueToPairs](Interpreter& interp,
+                std::vector<Value>& args, const Span& span) -> Value {
+            const urlutils::Pairs options = valueToPairs(interp, args[0], "mail.attach", span);
+            mail::Message message;
+            std::string filename;
+            std::string attachment;
+            for (std::size_t i = 0; i < options.size(); ++i) {
+                const std::string& key = options[i].first;
+                if (key == "to") message.to = options[i].second;
+                else if (key == "from") message.from = options[i].second;
+                else if (key == "subject") message.subject = options[i].second;
+                else if (key == "body") message.body = options[i].second;
+                else if (key == "filename") filename = options[i].second;
+                else if (key == "data") attachment = options[i].second;
+            }
+            message.body = apimore::buildMimeBody(message.body, filename, attachment);
+            return Value::makeBool(mail::sendMessage(interp.config().mail, message).ok);
+        });
+
+        // net.retry
+        add(getOrMake("net"), "retry", -1, [intArg, strArg](Interpreter& interp,
+                std::vector<Value>& args, const Span& span) -> Value {
+            if (args.size() < 2 || args.size() > 6)
+                interp.runtimeError(span,
+                    "net.retry(method, url [, body [, headers [, attempts [, backoffMs]]]]) has an invalid signature");
+            const std::string method = strArg(interp, args, 0, "net.retry", span);
+            const std::string url = strArg(interp, args, 1, "net.retry", span);
+            std::string body;
+            std::string headers;
+            long long attempts = 3;
+            long long backoff = 0;
+            if (args.size() > 2) body = strArg(interp, args, 2, "net.retry", span);
+            if (args.size() > 3) headers = strArg(interp, args, 3, "net.retry", span);
+            if (args.size() > 4) attempts = intArg(interp, args[4], "net.retry", span);
+            if (args.size() > 5) backoff = intArg(interp, args[5], "net.retry", span);
+            const HttpResponse response = apimore::requestWithRetry(
+                method, url, body, headers, static_cast<int>(attempts),
+                static_cast<int>(backoff));
+            if (!response.ok)
+                interp.runtimeError(span, std::string("net.retry() request failed: ") +
+                                              response.error);
+            std::shared_ptr<std::vector<Value> > out =
+                std::make_shared<std::vector<Value> >();
+            out->push_back(Value::makeInt(response.status));
+            out->push_back(Value::makeString(response.body));
+            return Value::makeArray(out);
+        });
+
+        // fs.atomicWrite / fs.temp / fs.size / fs.ensureDir
+        add(getOrMake("fs"), "atomicWrite", 2, [strArg](Interpreter& interp,
+                std::vector<Value>& args, const Span& span) -> Value {
+            const std::string path = strArg(interp, args, 0, "fs.atomicWrite", span);
+            const std::string data = strArg(interp, args, 1, "fs.atomicWrite", span);
+            return Value::makeBool(apimore::atomicWrite(path, data));
+        });
+        add(getOrMake("fs"), "temp", -1, [strArg](Interpreter& interp,
+                std::vector<Value>& args, const Span& span) -> Value {
+            if (args.size() > 1)
+                interp.runtimeError(span, "fs.temp([prefix]) has an invalid signature");
+            std::string prefix = "apex3-tmp";
+            if (args.size() == 1)
+                prefix = strArg(interp, args, 0, "fs.temp", span);
+            return Value::makeString(apimore::tempPath(prefix));
+        });
+        add(getOrMake("fs"), "size", 1, [strArg](Interpreter& interp,
+                std::vector<Value>& args, const Span& span) -> Value {
+            const fs::Stat info = fs::stat(strArg(interp, args, 0, "fs.size", span));
+            return Value::makeInt(info.exists ? info.size : -1);
+        });
+        add(getOrMake("fs"), "ensureDir", 1, [strArg](Interpreter& interp,
+                std::vector<Value>& args, const Span& span) -> Value {
+            return Value::makeBool(fs::createDirectories(
+                strArg(interp, args, 0, "fs.ensureDir", span)));
+        });
+
+        // cron.list / cron.status
+        add(getOrMake("cron"), "list", 0, [pairsToValue, valueArray](Interpreter& interp,
+                std::vector<Value>&, const Span&) -> Value {
+            const std::vector<std::pair<int, int> > timers = interp.timerSnapshot();
+            std::vector<Value> out;
+            for (std::size_t i = 0; i < timers.size(); ++i) {
+                urlutils::Pairs entry;
+                entry.push_back(std::make_pair(std::string("id"),
+                                               std::to_string(timers[i].first)));
+                entry.push_back(std::make_pair(std::string("period"),
+                                               std::to_string(timers[i].second)));
+                out.push_back(pairsToValue(entry));
+            }
+            return valueArray(out);
+        });
+        add(getOrMake("cron"), "status", 1, [intArg](Interpreter& interp,
+                std::vector<Value>& args, const Span& span) -> Value {
+            const long long id = intArg(interp, args[0], "cron.status", span);
+            const std::vector<std::pair<int, int> > timers = interp.timerSnapshot();
+            for (std::size_t i = 0; i < timers.size(); ++i)
+                if (timers[i].first == id) return Value::makeBool(true);
+            return Value::makeBool(false);
+        });
+
+        // sessions.count / sessions.keys
+        add(getOrMake("sessions"), "count", 0, [](Interpreter&,
+                std::vector<Value>&, const Span&) -> Value {
+            return Value::makeInt(
+                static_cast<long long>(sessionstore::scriptStore().size()));
+        });
+        add(getOrMake("sessions"), "keys", 0, [stringArray](Interpreter&,
+                std::vector<Value>&, const Span&) -> Value {
+            return stringArray(sessionstore::scriptStore().keys());
+        });
+
+        // tpl.exists / tpl.setGlobal
+        add(getOrMake("tpl"), "exists", 1, [strArg](Interpreter& interp,
+                std::vector<Value>& args, const Span& span) -> Value {
+            return Value::makeBool(apimore::templateExists(
+                interp.config().templates.dir,
+                strArg(interp, args, 0, "tpl.exists", span)));
+        });
+        add(getOrMake("tpl"), "setGlobal", 2, [strArg](Interpreter& interp,
+                std::vector<Value>& args, const Span& span) -> Value {
+            const std::string key = strArg(interp, args, 0, "tpl.setGlobal", span);
+            const std::string value = strArg(interp, args, 1, "tpl.setGlobal", span);
+            apimore::setTemplateGlobal(key, value);
+            return Value::makeBool(true);
+        });
+
+        // upload.validate / text.mask / text.normalize
+        add(getOrMake("upload"), "validate", 3, [strArg, intArg](
+                Interpreter& interp, std::vector<Value>& args,
+                const Span& span) -> Value {
+            const std::string name = strArg(interp, args, 0, "upload.validate", span);
+            const long long maxBytes = intArg(interp, args[1], "upload.validate", span);
+            const std::string extensions = strArg(interp, args, 2, "upload.validate", span);
+            const std::vector<RequestData::FilePart>& files = interp.requestData().files;
+            for (std::size_t i = 0; i < files.size(); ++i) {
+                if (files[i].name != name) continue;
+                return Value::makeBool(apimore::validateUpload(
+                    files[i].filename, files[i].data.size(), maxBytes, extensions));
+            }
+            return Value::makeBool(false);
+        });
+        add(getOrMake("text"), "mask", 2, [strArg, intArg](Interpreter& interp,
+                std::vector<Value>& args, const Span& span) -> Value {
+            const std::string value = strArg(interp, args, 0, "text.mask", span);
+            const long long visible = intArg(interp, args[1], "text.mask", span);
+            return Value::makeString(apimore::textMask(value, visible));
+        });
+        add(getOrMake("text"), "normalize", 1, [strArg](Interpreter& interp,
+                std::vector<Value>& args, const Span& span) -> Value {
+            return Value::makeString(apimore::textNormalize(
+                strArg(interp, args, 0, "text.normalize", span)));
         });
     }
 }

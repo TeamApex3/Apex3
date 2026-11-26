@@ -383,6 +383,9 @@ public:
     // Runs due callbacks. Returns true when at least one callback ran.
     bool runDueTimers();
     bool hasTimers() const;
+    // [id, periodMs] snapshot for cron.list()/cron.status(); period 0 is a
+    // one-shot timer. Callbacks stay engine-owned and are never exposed.
+    std::vector<std::pair<int, int> > timerSnapshot() const;
 
 private:
     friend class Compiler;

@@ -1131,6 +1131,13 @@ bool Vm::runDueTimers() {
 
 bool Vm::hasTimers() const { return !timers_.empty(); }
 
+std::vector<std::pair<int, int> > Vm::timerSnapshot() const {
+    std::vector<std::pair<int, int> > out;
+    for (std::size_t i = 0; i < timers_.size(); ++i)
+        out.push_back(std::make_pair(timers_[i].id, timers_[i].period));
+    return out;
+}
+
 void Vm::callCallable(const Span& span, std::size_t calleePos, int argc) {
     VmValue callee = stack_[calleePos];
 

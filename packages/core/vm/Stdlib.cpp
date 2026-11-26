@@ -11,6 +11,7 @@
 #include <vector>
 
 #include "common/ApiExtraUtils.h"
+#include "common/ApiMoreUtils.h"
 #include "common/ApiNames.h"
 #include "common/Cache.h"
 #include "common/Cron.h"
@@ -5673,7 +5674,7 @@ void registerDerivedApiNamespaces(Vm& vm) {
                 for (std::size_t i = 0; i < pairs.size(); ++i)
                     values.push_back(pairs[i]);
                 return VmValue::makeObj(
-                    vm.newString(tpltext::render(source, values)));
+                    vm.newString(tpltext::render(source, apimore::templateValues(values))));
             });
             vm.popRoot();
         }
@@ -5699,6 +5700,657 @@ void registerDerivedApiNamespaces(Vm& vm) {
                     return pairsToVm(vm, pairs);
                 }
                 return VmValue::makeNil();
+            });
+            vm.popRoot();
+        }
+    }
+
+    // ---- Phase 44: remaining canonical `konu.eylem` APIs ------------------
+    // Mirrors Interpreter::installDerivedApiNamespaces() exactly: same names,
+    // arities, validation order and error strings.
+    {
+        auto intArg = [](Vm& vm, VmValue* args, int index, const char* fname,
+                         const Span& span) -> long long {
+            if (args[index].type != VmValue::Type::Int)
+                vm.runtimeError(span, std::string(fname) + "() expects an integer");
+            return args[index].integer;
+        };
+        // Build directly into rooted arrays: staging freshly allocated
+        // VmValues in C++ vectors would leave them untracked by the GC when the
+        // next allocation triggers a collection.
+        auto makeStringArray = [](Vm& vm,
+                const std::vector<std::string>& items) -> VmValue {
+            VmValue out = VmValue::makeObj(vm.newArray());
+            RootGuard outGuard(vm, out);
+            ArrayObj* array = static_cast<ArrayObj*>(out.obj);
+            for (std::size_t i = 0; i < items.size(); ++i)
+                array->items.push_back(VmValue::makeObj(vm.newString(items[i])));
+            return out;
+        };
+        auto dbParams = [](Vm& vm, VmValue* value, const Span& span,
+                           const char* fname) -> std::vector<DbParam> {
+            if (!value->isObjKind(VmObject::KArray)) {
+                vm.runtimeError(span, std::string(fname) +
+                                          "() expects an array of parameters");
+            }
+            ArrayObj* array = static_cast<ArrayObj*>(value->obj);
+            std::vector<DbParam> out;
+            for (std::size_t i = 0; i < array->items.size(); ++i)
+                out.push_back(dbParamOf(vm, array->items[i], span, fname));
+            return out;
+        };
+        auto dbHandle = [](Vm& vm, const VmValue& value, const Span& span,
+                           const char* fname) -> DbConn* {
+            if (value.type != VmValue::Type::Int)
+                vm.runtimeError(span,
+                                std::string(fname) + "() expects an integer handle");
+            DbConn* conn = vm.dbConn(value.integer);
+            if (!conn)
+                vm.runtimeError(span, std::string(fname) + "() invalid handle");
+            return conn;
+        };
+        auto dbRowsValue = [makeStringArray](Vm& vm,
+                const DbResult& result) -> VmValue {
+            VmValue out = VmValue::makeObj(vm.newArray());
+            RootGuard outGuard(vm, out);
+            ArrayObj* rows = static_cast<ArrayObj*>(out.obj);
+            rows->items.push_back(makeStringArray(vm, result.header));
+            for (std::size_t r = 0; r < result.rows.size(); ++r)
+                rows->items.push_back(makeStringArray(vm, result.rows[r].values));
+            return out;
+        };
+
+        // req.input / req.all / req.headers / req.cookies
+        {
+            VmValue ns = getOrMake("req");
+            vm.pushRoot(&ns);
+            vm.addNamespaceField(ns, "input", 1, [](Vm& vm, VmValue* args, int,
+                    const Span& span) -> VmValue {
+                const std::string key = argString(vm, args, 0, "req.input", span);
+                const RequestData& req = vm.requestData();
+                for (std::size_t i = 0; i < req.form.size(); ++i)
+                    if (req.form[i].first == key)
+                        return VmValue::makeObj(vm.newString(req.form[i].second));
+                for (std::size_t i = 0; i < req.params.size(); ++i)
+                    if (req.params[i].first == key)
+                        return VmValue::makeObj(vm.newString(req.params[i].second));
+                return VmValue::makeNil();
+            });
+            vm.addNamespaceField(ns, "all", 0, [pairsToVm](Vm& vm, VmValue*, int,
+                    const Span&) -> VmValue {
+                urlutils::Pairs out;
+                const RequestData& req = vm.requestData();
+                for (std::size_t i = 0; i < req.params.size(); ++i)
+                    out.push_back(req.params[i]);
+                for (std::size_t i = 0; i < req.form.size(); ++i) {
+                    bool replaced = false;
+                    for (std::size_t j = 0; j < out.size(); ++j) {
+                        if (out[j].first == req.form[i].first) {
+                            out[j].second = req.form[i].second;
+                            replaced = true;
+                            break;
+                        }
+                    }
+                    if (!replaced) out.push_back(req.form[i]);
+                }
+                return pairsToVm(vm, out);
+            });
+            vm.addNamespaceField(ns, "headers", 0, [pairsToVm](Vm& vm, VmValue*, int,
+                    const Span&) -> VmValue {
+                urlutils::Pairs out;
+                const std::vector<std::pair<std::string, std::string> >& headers =
+                    vm.requestData().headers;
+                for (std::size_t i = 0; i < headers.size(); ++i) out.push_back(headers[i]);
+                return pairsToVm(vm, out);
+            });
+            vm.addNamespaceField(ns, "cookies", 0, [pairsToVm](Vm& vm, VmValue*, int,
+                    const Span&) -> VmValue {
+                urlutils::Pairs out;
+                const std::map<std::string, std::string>& cookies =
+                    vm.requestData().cookies;
+                for (std::map<std::string, std::string>::const_iterator it = cookies.begin();
+                     it != cookies.end(); ++it)
+                    out.push_back(*it);
+                return pairsToVm(vm, out);
+            });
+            vm.popRoot();
+        }
+
+        // res.render / res.noCache / res.clearCookie / res.securityHeaders
+        {
+            VmValue ns = getOrMake("res");
+            vm.pushRoot(&ns);
+            vm.addNamespaceField(ns, "render", 2, [vmToPairs](Vm& vm, VmValue* args,
+                    int, const Span& span) -> VmValue {
+                const std::string name = argString(vm, args, 0, "res.render", span);
+                const urlutils::Pairs pairs = vmToPairs(vm, args + 1, "res.render", span);
+                std::string source;
+                if (!apimore::readSafeTemplate(vm.config().templates.dir, name, source))
+                    return VmValue::makeBool(false);
+                vm.out() << tpltext::render(source, apimore::templateValues(pairs));
+                return VmValue::makeBool(true);
+            });
+            vm.addNamespaceField(ns, "noCache", 0, [](Vm& vm, VmValue*, int,
+                    const Span&) -> VmValue {
+                vm.setResponseHeader("Cache-Control", "no-store, no-cache, must-revalidate");
+                vm.setResponseHeader("Pragma", "no-cache");
+                vm.setResponseHeader("Expires", "0");
+                return VmValue::makeBool(true);
+            });
+            vm.addNamespaceField(ns, "clearCookie", 1, [](Vm& vm, VmValue* args,
+                    int, const Span& span) -> VmValue {
+                const std::string name = argString(vm, args, 0, "res.clearCookie", span);
+                if (!apiextra::isSafeSqlIdentifier(name))
+                    vm.runtimeError(span, "res.clearCookie() expects a safe cookie name");
+                vm.setResponseHeader("Set-Cookie",
+                    name + "=; Path=/; Max-Age=0; HttpOnly; SameSite=Lax");
+                return VmValue::makeBool(true);
+            });
+            vm.addNamespaceField(ns, "securityHeaders", 0, [](Vm& vm, VmValue*, int,
+                    const Span&) -> VmValue {
+                vm.setResponseHeader("X-Content-Type-Options", "nosniff");
+                vm.setResponseHeader("X-Frame-Options", "DENY");
+                vm.setResponseHeader("Referrer-Policy", "no-referrer");
+                vm.setResponseHeader("Content-Security-Policy", "default-src 'self'");
+                return VmValue::makeBool(true);
+            });
+            vm.popRoot();
+        }
+
+        // app.health / app.metrics / app.setting / app.debug
+        {
+            VmValue ns = getOrMake("app");
+            vm.pushRoot(&ns);
+            vm.addNamespaceField(ns, "health", 0, [pairsToVm](Vm& vm, VmValue*, int,
+                    const Span&) -> VmValue {
+                urlutils::Pairs out;
+                out.push_back(std::make_pair(std::string("status"), std::string("ok")));
+                out.push_back(std::make_pair(std::string("version"),
+                                             std::string(APEX3_VERSION)));
+                out.push_back(std::make_pair(std::string("platform"), platform::name()));
+                return pairsToVm(vm, out);
+            });
+            vm.addNamespaceField(ns, "metrics", 0, [pairsToVm](Vm& vm, VmValue*, int,
+                    const Span&) -> VmValue {
+                return pairsToVm(vm, apimore::metricsSnapshot());
+            });
+            vm.addNamespaceField(ns, "setting", 1, [](Vm& vm, VmValue* args, int,
+                    const Span& span) -> VmValue {
+                const std::string key = argString(vm, args, 0, "app.setting", span);
+                const Config& config = vm.config();
+                std::string value;
+                bool found = true;
+                if (key == "server.host") value = config.server.host;
+                else if (key == "server.port") value = std::to_string(config.server.port);
+                else if (key == "server.root") value = config.server.root;
+                else if (key == "server.identity") value = config.server.identity ? "true" : "false";
+                else if (key == "server.live") value = config.server.live ? "true" : "false";
+                else if (key == "session.enabled") value = config.session.enabled ? "true" : "false";
+                else if (key == "session.cookieName") value = config.session.cookieName;
+                else if (key == "session.maxAge") value = std::to_string(config.session.maxAge);
+                else if (key == "i18n.locale") value = config.i18n.locale;
+                else if (key == "i18n.fallback") value = config.i18n.fallback;
+                else if (key == "mail.from") value = config.mail.from;
+                else if (key == "templates.dir") value = config.templates.dir;
+                else if (key == "upload.dir") value = config.security.uploadDir;
+                else found = false;
+                if (!found) return VmValue::makeNil();
+                return VmValue::makeObj(vm.newString(value));
+            });
+            vm.addNamespaceField(ns, "debug", 0, [](Vm& vm, VmValue*, int,
+                    const Span&) -> VmValue {
+                const Config& config = vm.config();
+                return VmValue::makeBool(config.server.live || config.errors.detail == "always");
+            });
+            vm.popRoot();
+        }
+
+        // check.validate / html.sanitize
+        {
+            VmValue ns = getOrMake("check");
+            vm.pushRoot(&ns);
+            vm.addNamespaceField(ns, "validate", 2, [vmToPairs, pairsToVm](
+                    Vm& vm, VmValue* args, int, const Span& span) -> VmValue {
+                const urlutils::Pairs rules = vmToPairs(vm, args, "check.validate", span);
+                const urlutils::Pairs values = vmToPairs(vm, args + 1, "check.validate", span);
+                urlutils::Pairs errors;
+                apimore::validateFields(rules, values, errors);
+                return pairsToVm(vm, errors);
+            });
+            vm.popRoot();
+        }
+        {
+            VmValue ns = getOrMake("html");
+            vm.pushRoot(&ns);
+            vm.addNamespaceField(ns, "sanitize", 1, [](Vm& vm, VmValue* args,
+                    int, const Span& span) -> VmValue {
+                const std::string text = argString(vm, args, 0, "html.sanitize", span);
+                return VmValue::makeObj(vm.newString(apimore::htmlSanitize(text)));
+            });
+            vm.popRoot();
+        }
+
+        // db.paginate / db.execMany
+        {
+            VmValue ns = getOrMake("db");
+            vm.pushRoot(&ns);
+            vm.addNamespaceField(ns, "paginate", 4, [dbHandle, intArg, pairsToVm,
+                    dbRowsValue](Vm& vm, VmValue* args, int,
+                    const Span& span) -> VmValue {
+                DbConn* conn = dbHandle(vm, args[0], span, "db.paginate");
+                const std::string sql = argString(vm, args, 1, "db.paginate", span);
+                const long long page = intArg(vm, args, 2, "db.paginate", span);
+                const long long perPage = intArg(vm, args, 3, "db.paginate", span);
+                apimore::PageResult result;
+                if (!apimore::paginate(conn, sql, page, perPage, result))
+                    vm.runtimeError(span, "db.paginate() failed: " + result.error);
+                urlutils::Pairs meta;
+                meta.push_back(std::make_pair(std::string("total"), std::to_string(result.total)));
+                meta.push_back(std::make_pair(std::string("page"), std::to_string(result.page)));
+                meta.push_back(std::make_pair(std::string("perPage"), std::to_string(result.perPage)));
+                meta.push_back(std::make_pair(std::string("pages"), std::to_string(result.pages)));
+                VmValue out = VmValue::makeObj(vm.newArray());
+                RootGuard outGuard(vm, out);
+                ArrayObj* array = static_cast<ArrayObj*>(out.obj);
+                VmValue metaValue = pairsToVm(vm, meta);
+                RootGuard metaGuard(vm, metaValue);
+                array->items.push_back(metaValue);
+                array->items.push_back(dbRowsValue(vm, result.rows));
+                return out;
+            });
+            vm.addNamespaceField(ns, "execMany", 3, [dbHandle, dbParams](
+                    Vm& vm, VmValue* args, int, const Span& span) -> VmValue {
+                DbConn* conn = dbHandle(vm, args[0], span, "db.execMany");
+                const std::string sql = argString(vm, args, 1, "db.execMany", span);
+                ArrayObj* batches = argArray(vm, args, 2, "db.execMany", span);
+                std::vector<std::vector<DbParam> > all;
+                for (std::size_t i = 0; i < batches->items.size(); ++i)
+                    all.push_back(dbParams(vm, &batches->items[i], span, "db.execMany"));
+                std::string error;
+                long long changed = 0;
+                if (!apimore::execMany(conn, sql, all, error, changed))
+                    vm.runtimeError(span, "db.execMany() failed: " + error);
+                return VmValue::makeInt(changed);
+            });
+            vm.popRoot();
+        }
+
+        // log.with
+        {
+            VmValue ns = getOrMake("log");
+            vm.pushRoot(&ns);
+            vm.addNamespaceField(ns, "with", 2, [vmToPairs](Vm& vm, VmValue* args,
+                    int, const Span& span) -> VmValue {
+                const urlutils::Pairs context = vmToPairs(vm, args, "log.with", span);
+                const std::string message = argString(vm, args, 1, "log.with", span);
+                vm.out() << apimore::logLine(context, message) << '\n';
+                return VmValue::makeBool(true);
+            });
+            vm.popRoot();
+        }
+
+        // arr.pluck / arr.indexBy
+        {
+            VmValue ns = getOrMake("arr");
+            vm.pushRoot(&ns);
+            vm.addNamespaceField(ns, "pluck", 2, [](Vm& vm, VmValue* args,
+                    int, const Span& span) -> VmValue {
+                ArrayObj* rows = argArray(vm, args, 0, "arr.pluck", span);
+                const std::string key = argString(vm, args, 1, "arr.pluck", span);
+                VmValue out = VmValue::makeObj(vm.newArray());
+                RootGuard outGuard(vm, out);
+                ArrayObj* array = static_cast<ArrayObj*>(out.obj);
+                for (std::size_t i = 0; i < rows->items.size(); ++i) {
+                    array->items.push_back(VmValue::makeNil());
+                    if (!rows->items[i].isObjKind(VmObject::KArray)) continue;
+                    ArrayObj* row = static_cast<ArrayObj*>(rows->items[i].obj);
+                    for (std::size_t j = 0; j < row->items.size(); ++j) {
+                        if (!row->items[j].isObjKind(VmObject::KArray)) continue;
+                        ArrayObj* pair = static_cast<ArrayObj*>(row->items[j].obj);
+                        if (pair->items.size() < 2 ||
+                            !pair->items[0].isObjKind(VmObject::KString)) continue;
+                        if (static_cast<StringObj*>(pair->items[0].obj)->value == key) {
+                            array->items.back() = pair->items[1];
+                            break;
+                        }
+                    }
+                }
+                return out;
+            });
+            vm.addNamespaceField(ns, "indexBy", 2, [](Vm& vm, VmValue* args,
+                    int, const Span& span) -> VmValue {
+                ArrayObj* rows = argArray(vm, args, 0, "arr.indexBy", span);
+                const std::string key = argString(vm, args, 1, "arr.indexBy", span);
+                VmValue out = VmValue::makeObj(vm.newArray());
+                RootGuard outGuard(vm, out);
+                ArrayObj* array = static_cast<ArrayObj*>(out.obj);
+                for (std::size_t i = 0; i < rows->items.size(); ++i) {
+                    if (!rows->items[i].isObjKind(VmObject::KArray)) continue;
+                    ArrayObj* row = static_cast<ArrayObj*>(rows->items[i].obj);
+                    for (std::size_t j = 0; j < row->items.size(); ++j) {
+                        if (!row->items[j].isObjKind(VmObject::KArray)) continue;
+                        ArrayObj* pair = static_cast<ArrayObj*>(row->items[j].obj);
+                        if (pair->items.size() < 2 ||
+                            !pair->items[0].isObjKind(VmObject::KString)) continue;
+                        if (static_cast<StringObj*>(pair->items[0].obj)->value != key) continue;
+                        VmValue entry = VmValue::makeObj(vm.newArray());
+                        RootGuard entryGuard(vm, entry);
+                        ArrayObj* entryArray = static_cast<ArrayObj*>(entry.obj);
+                        entryArray->items.push_back(VmValue::makeObj(
+                            vm.newString(vm.stringify(pair->items[1]))));
+                        entryArray->items.push_back(rows->items[i]);
+                        array->items.push_back(entry);
+                        break;
+                    }
+                }
+                return out;
+            });
+            vm.popRoot();
+        }
+
+        // json.path
+        {
+            VmValue ns = getOrMake("json");
+            vm.pushRoot(&ns);
+            vm.addNamespaceField(ns, "path", 2, [](Vm& vm, VmValue* args, int,
+                    const Span& span) -> VmValue {
+                const std::string text = argString(vm, args, 0, "json.path", span);
+                const std::string path = argString(vm, args, 1, "json.path", span);
+                std::string out;
+                if (!apimore::jsonPath(text, path, out)) return VmValue::makeNil();
+                return VmValue::makeObj(vm.newString(out));
+            });
+            vm.popRoot();
+        }
+
+        // i18n.plural / i18n.formatDate
+        {
+            VmValue ns = getOrMake("i18n");
+            vm.pushRoot(&ns);
+            vm.addNamespaceField(ns, "plural", 2, [intArg](Vm& vm, VmValue* args, int,
+                    const Span& span) -> VmValue {
+                const std::string key = argString(vm, args, 0, "i18n.plural", span);
+                const long long count = intArg(vm, args, 1, "i18n.plural", span);
+                const I18nSettings& settings = vm.config().i18n;
+                i18nutil::Values variables;
+                variables.push_back(std::make_pair(std::string("count"), std::to_string(count)));
+                const std::string plural = apimore::pluralKey(key, count);
+                std::string text = apimore::translate(
+                    settings.dir, settings.locale, settings.fallback, plural, variables);
+                if (text == plural && plural != key)
+                    text = apimore::translate(settings.dir, settings.locale,
+                                              settings.fallback, key, variables);
+                return VmValue::makeObj(vm.newString(text));
+            });
+            vm.addNamespaceField(ns, "formatDate", -1, [intArg](Vm& vm, VmValue* args,
+                    int argc, const Span& span) -> VmValue {
+                if (argc < 1 || argc > 2) {
+                    vm.runtimeError(span,
+                        "i18n.formatDate(epoch [, format]) has an invalid signature");
+                    return VmValue::makeNil();
+                }
+                const long long epoch = intArg(vm, args, 0, "i18n.formatDate", span);
+                std::string format = "%Y-%m-%d";
+                if (argc == 2) format = argString(vm, args, 1, "i18n.formatDate", span);
+                std::string out;
+                if (!apimore::formatDate(epoch, format, out)) {
+                    vm.runtimeError(span, "i18n.formatDate() could not format the date");
+                    return VmValue::makeNil();
+                }
+                return VmValue::makeObj(vm.newString(out));
+            });
+            vm.popRoot();
+        }
+
+        // crypto.jwtSign / crypto.jwtVerify / crypto.randomInt
+        {
+            VmValue ns = getOrMake("crypto");
+            vm.pushRoot(&ns);
+            vm.addNamespaceField(ns, "jwtSign", 2, [](Vm& vm, VmValue* args, int,
+                    const Span& span) -> VmValue {
+                const std::string payload = argString(vm, args, 0, "crypto.jwtSign", span);
+                const std::string key = argString(vm, args, 1, "crypto.jwtSign", span);
+                std::string token;
+                apimore::jwtSign(payload, key, token);
+                return VmValue::makeObj(vm.newString(token));
+            });
+            vm.addNamespaceField(ns, "jwtVerify", 2, [](Vm& vm, VmValue* args, int,
+                    const Span& span) -> VmValue {
+                const std::string token = argString(vm, args, 0, "crypto.jwtVerify", span);
+                const std::string key = argString(vm, args, 1, "crypto.jwtVerify", span);
+                std::string payload;
+                return VmValue::makeBool(apimore::jwtVerify(token, key, payload));
+            });
+            vm.addNamespaceField(ns, "randomInt", 1, [intArg](Vm& vm, VmValue* args, int,
+                    const Span& span) -> VmValue {
+                const long long max = intArg(vm, args, 0, "crypto.randomInt", span);
+                if (max <= 0)
+                    vm.runtimeError(span, "crypto.randomInt() expects a positive maximum");
+                return VmValue::makeInt(apimore::randomInt(max));
+            });
+            vm.popRoot();
+        }
+
+        // mail.queue / mail.template / mail.attach
+        {
+            VmValue ns = getOrMake("mail");
+            vm.pushRoot(&ns);
+            vm.addNamespaceField(ns, "queue", 1, [vmToPairs](Vm& vm, VmValue* args,
+                    int, const Span& span) -> VmValue {
+                const urlutils::Pairs options = vmToPairs(vm, args, "mail.queue", span);
+                return VmValue::makeBool(apimore::enqueueMail(options));
+            });
+            vm.addNamespaceField(ns, "template", 2, [vmToPairs](Vm& vm, VmValue* args,
+                    int, const Span& span) -> VmValue {
+                const std::string name = argString(vm, args, 0, "mail.template", span);
+                const urlutils::Pairs options = vmToPairs(vm, args + 1, "mail.template", span);
+                std::string source;
+                if (!apimore::readSafeTemplate(vm.config().templates.dir, name, source))
+                    return VmValue::makeBool(false);
+                const std::string body = tpltext::render(
+                    source, apimore::templateValues(options));
+                mail::Message message;
+                for (std::size_t i = 0; i < options.size(); ++i) {
+                    if (options[i].first == "to") message.to = options[i].second;
+                    else if (options[i].first == "from") message.from = options[i].second;
+                    else if (options[i].first == "subject") message.subject = options[i].second;
+                }
+                message.body = body;
+                return VmValue::makeBool(mail::sendMessage(vm.config().mail, message).ok);
+            });
+            vm.addNamespaceField(ns, "attach", 1, [vmToPairs](Vm& vm, VmValue* args,
+                    int, const Span& span) -> VmValue {
+                const urlutils::Pairs options = vmToPairs(vm, args, "mail.attach", span);
+                mail::Message message;
+                std::string filename;
+                std::string attachment;
+                for (std::size_t i = 0; i < options.size(); ++i) {
+                    const std::string& key = options[i].first;
+                    if (key == "to") message.to = options[i].second;
+                    else if (key == "from") message.from = options[i].second;
+                    else if (key == "subject") message.subject = options[i].second;
+                    else if (key == "body") message.body = options[i].second;
+                    else if (key == "filename") filename = options[i].second;
+                    else if (key == "data") attachment = options[i].second;
+                }
+                message.body = apimore::buildMimeBody(message.body, filename, attachment);
+                return VmValue::makeBool(mail::sendMessage(vm.config().mail, message).ok);
+            });
+            vm.popRoot();
+        }
+
+        // net.retry
+        {
+            VmValue ns = getOrMake("net");
+            vm.pushRoot(&ns);
+            vm.addNamespaceField(ns, "retry", -1, [intArg](Vm& vm,
+                    VmValue* args, int argc, const Span& span) -> VmValue {
+                if (argc < 2 || argc > 6) {
+                    vm.runtimeError(span,
+                        "net.retry(method, url [, body [, headers [, attempts [, backoffMs]]]]) has an invalid signature");
+                    return VmValue::makeNil();
+                }
+                const std::string method = argString(vm, args, 0, "net.retry", span);
+                const std::string url = argString(vm, args, 1, "net.retry", span);
+                std::string body;
+                std::string headers;
+                long long attempts = 3;
+                long long backoff = 0;
+                if (argc > 2) body = argString(vm, args, 2, "net.retry", span);
+                if (argc > 3) headers = argString(vm, args, 3, "net.retry", span);
+                if (argc > 4) attempts = intArg(vm, args, 4, "net.retry", span);
+                if (argc > 5) backoff = intArg(vm, args, 5, "net.retry", span);
+                const HttpResponse response = apimore::requestWithRetry(
+                    method, url, body, headers, static_cast<int>(attempts),
+                    static_cast<int>(backoff));
+                if (!response.ok) {
+                    vm.runtimeError(span, std::string("net.retry() request failed: ") +
+                                              response.error);
+                    return VmValue::makeNil();
+                }
+                VmValue out = VmValue::makeObj(vm.newArray());
+                RootGuard outGuard(vm, out);
+                ArrayObj* array = static_cast<ArrayObj*>(out.obj);
+                array->items.push_back(VmValue::makeInt(response.status));
+                array->items.push_back(VmValue::makeObj(vm.newString(response.body)));
+                return out;
+            });
+            vm.popRoot();
+        }
+
+        // fs.atomicWrite / fs.temp / fs.size / fs.ensureDir
+        {
+            VmValue ns = getOrMake("fs");
+            vm.pushRoot(&ns);
+            vm.addNamespaceField(ns, "atomicWrite", 2, [](Vm& vm, VmValue* args,
+                    int, const Span& span) -> VmValue {
+                const std::string path = argString(vm, args, 0, "fs.atomicWrite", span);
+                const std::string data = argString(vm, args, 1, "fs.atomicWrite", span);
+                return VmValue::makeBool(apimore::atomicWrite(path, data));
+            });
+            vm.addNamespaceField(ns, "temp", -1, [](Vm& vm, VmValue* args,
+                    int argc, const Span& span) -> VmValue {
+                if (argc > 1) {
+                    vm.runtimeError(span, "fs.temp([prefix]) has an invalid signature");
+                    return VmValue::makeNil();
+                }
+                std::string prefix = "apex3-tmp";
+                if (argc == 1) prefix = argString(vm, args, 0, "fs.temp", span);
+                return VmValue::makeObj(vm.newString(apimore::tempPath(prefix)));
+            });
+            vm.addNamespaceField(ns, "size", 1, [](Vm& vm, VmValue* args, int,
+                    const Span& span) -> VmValue {
+                const fs::Stat info = fs::stat(argString(vm, args, 0, "fs.size", span));
+                return VmValue::makeInt(info.exists ? info.size : -1);
+            });
+            vm.addNamespaceField(ns, "ensureDir", 1, [](Vm& vm, VmValue* args, int,
+                    const Span& span) -> VmValue {
+                return VmValue::makeBool(fs::createDirectories(
+                    argString(vm, args, 0, "fs.ensureDir", span)));
+            });
+            vm.popRoot();
+        }
+
+        // cron.list / cron.status
+        {
+            VmValue ns = getOrMake("cron");
+            vm.pushRoot(&ns);
+            vm.addNamespaceField(ns, "list", 0, [pairsToVm](Vm& vm,
+                    VmValue*, int, const Span&) -> VmValue {
+                const std::vector<std::pair<int, int> > timers = vm.timerSnapshot();
+                VmValue out = VmValue::makeObj(vm.newArray());
+                RootGuard outGuard(vm, out);
+                ArrayObj* array = static_cast<ArrayObj*>(out.obj);
+                for (std::size_t i = 0; i < timers.size(); ++i) {
+                    urlutils::Pairs entry;
+                    entry.push_back(std::make_pair(std::string("id"),
+                                                   std::to_string(timers[i].first)));
+                    entry.push_back(std::make_pair(std::string("period"),
+                                                   std::to_string(timers[i].second)));
+                    array->items.push_back(pairsToVm(vm, entry));
+                }
+                return out;
+            });
+            vm.addNamespaceField(ns, "status", 1, [intArg](Vm& vm, VmValue* args, int,
+                    const Span& span) -> VmValue {
+                const long long id = intArg(vm, args, 0, "cron.status", span);
+                const std::vector<std::pair<int, int> > timers = vm.timerSnapshot();
+                for (std::size_t i = 0; i < timers.size(); ++i)
+                    if (timers[i].first == id) return VmValue::makeBool(true);
+                return VmValue::makeBool(false);
+            });
+            vm.popRoot();
+        }
+
+        // sessions.count / sessions.keys
+        {
+            VmValue ns = getOrMake("sessions");
+            vm.pushRoot(&ns);
+            vm.addNamespaceField(ns, "count", 0, [](Vm&, VmValue*, int,
+                    const Span&) -> VmValue {
+                return VmValue::makeInt(
+                    static_cast<long long>(sessionstore::scriptStore().size()));
+            });
+            vm.addNamespaceField(ns, "keys", 0, [makeStringArray](Vm& vm, VmValue*,
+                    int, const Span&) -> VmValue {
+                return makeStringArray(vm, sessionstore::scriptStore().keys());
+            });
+            vm.popRoot();
+        }
+
+        // tpl.exists / tpl.setGlobal
+        {
+            VmValue ns = getOrMake("tpl");
+            vm.pushRoot(&ns);
+            vm.addNamespaceField(ns, "exists", 1, [](Vm& vm, VmValue* args, int,
+                    const Span& span) -> VmValue {
+                const std::string name = argString(vm, args, 0, "tpl.exists", span);
+                return VmValue::makeBool(apimore::templateExists(
+                    vm.config().templates.dir, name));
+            });
+            vm.addNamespaceField(ns, "setGlobal", 2, [](Vm& vm, VmValue* args, int,
+                    const Span& span) -> VmValue {
+                const std::string key = argString(vm, args, 0, "tpl.setGlobal", span);
+                const std::string value = argString(vm, args, 1, "tpl.setGlobal", span);
+                apimore::setTemplateGlobal(key, value);
+                return VmValue::makeBool(true);
+            });
+            vm.popRoot();
+        }
+
+        // upload.validate / text.mask / text.normalize
+        {
+            VmValue ns = getOrMake("upload");
+            vm.pushRoot(&ns);
+            vm.addNamespaceField(ns, "validate", 3, [intArg](Vm& vm, VmValue* args, int,
+                    const Span& span) -> VmValue {
+                const std::string name = argString(vm, args, 0, "upload.validate", span);
+                const long long maxBytes = intArg(vm, args, 1, "upload.validate", span);
+                const std::string extensions =
+                    argString(vm, args, 2, "upload.validate", span);
+                const std::vector<RequestData::FilePart>& files = vm.requestData().files;
+                for (std::size_t i = 0; i < files.size(); ++i) {
+                    if (files[i].name != name) continue;
+                    return VmValue::makeBool(apimore::validateUpload(
+                        files[i].filename, files[i].data.size(), maxBytes, extensions));
+                }
+                return VmValue::makeBool(false);
+            });
+            vm.popRoot();
+        }
+        {
+            VmValue ns = getOrMake("text");
+            vm.pushRoot(&ns);
+            vm.addNamespaceField(ns, "mask", 2, [intArg](Vm& vm, VmValue* args, int,
+                    const Span& span) -> VmValue {
+                const std::string value = argString(vm, args, 0, "text.mask", span);
+                const long long visible = intArg(vm, args, 1, "text.mask", span);
+                return VmValue::makeObj(vm.newString(apimore::textMask(value, visible)));
+            });
+            vm.addNamespaceField(ns, "normalize", 1, [](Vm& vm, VmValue* args, int,
+                    const Span& span) -> VmValue {
+                const std::string value = argString(vm, args, 0, "text.normalize", span);
+                return VmValue::makeObj(vm.newString(apimore::textNormalize(value)));
             });
             vm.popRoot();
         }
@@ -6206,8 +6858,9 @@ void registerExtendedNamespaces(Vm& vm) {
                 vm.runtimeError(span, "tpl.partial() could not read '" + name + "'");
                 return VmValue::makeNil();
             }
-            return VmValue::makeObj(vm.newString(tpltext::render(
-                text, argc == 2 ? toPairs(vm, args[1]) : tpltext::Values())));
+            return VmValue::makeObj(vm.newString(tpltext::render(text,
+                apimore::templateValues(
+                    argc == 2 ? toPairs(vm, args[1]) : tpltext::Values()))));
         });
     vm.addNamespaceField(tplNs, "layout", -1,
         [toPairs](Vm& vm, VmValue* args, int argc, const Span& span) -> VmValue {
@@ -6229,7 +6882,8 @@ void registerExtendedNamespaces(Vm& vm) {
                 argc == 3 ? toPairs(vm, args[2]) : tpltext::Values();
             values.push_back(std::make_pair(std::string("content"),
                                             vm.stringify(args[1])));
-            return VmValue::makeObj(vm.newString(tpltext::render(text, values)));
+            return VmValue::makeObj(vm.newString(
+                tpltext::render(text, apimore::templateValues(values))));
         });
     vm.defineGlobal("tpl", tplNs);
     vm.popRoot();

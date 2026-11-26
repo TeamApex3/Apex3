@@ -103,6 +103,9 @@ public:
     bool cancelTimer(int id);
     bool runDueTimers();
     bool hasTimers() const;
+    // [id, periodMs] snapshot for cron.list()/cron.status(); period 0 is a
+    // one-shot timer. Callbacks stay engine-owned and are never exposed.
+    std::vector<std::pair<int, int> > timerSnapshot() const;
 
     // Response state collected via the status()/setHeader() builtins. The HTTP
     // server reads these after rendering.

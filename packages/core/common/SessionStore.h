@@ -6,6 +6,7 @@
 #include <map>
 #include <mutex>
 #include <string>
+#include <vector>
 
 namespace apex3 {
 namespace sessionstore {
@@ -81,6 +82,16 @@ public:
         std::lock_guard<std::mutex> lock(mutex_);
         reapLocked();
         return data_.size();
+    }
+
+    std::vector<std::string> keys() {
+        std::lock_guard<std::mutex> lock(mutex_);
+        reapLocked();
+        std::vector<std::string> out;
+        for (std::map<std::string, Session>::const_iterator it = data_.begin();
+             it != data_.end(); ++it)
+            out.push_back(it->first);
+        return out;
     }
 
 private:

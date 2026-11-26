@@ -301,6 +301,24 @@ const char* const kCanonicalNames[] = {
     "crypto.pbkdf2", "crypto.aesEncrypt", "crypto.aesDecrypt",
     "tpl.render",
     "upload.meta",
+
+    // Phase 44 — remaining standalone `konu.eylem` addresses. Canonical-only;
+    // each entry is implemented in both engines with the same signature.
+    "req.input", "req.all", "req.headers", "req.cookies",
+    "res.render", "res.noCache", "res.clearCookie", "res.securityHeaders",
+    "app.health", "app.metrics", "app.setting", "app.debug",
+    "check.validate", "html.sanitize",
+    "db.paginate", "db.execMany", "log.with",
+    "arr.pluck", "arr.indexBy", "json.path",
+    "i18n.plural", "i18n.formatDate",
+    "crypto.jwtSign", "crypto.jwtVerify", "crypto.randomInt",
+    "mail.queue", "mail.template", "mail.attach",
+    "net.retry",
+    "fs.atomicWrite", "fs.temp", "fs.size", "fs.ensureDir",
+    "cron.list", "cron.status",
+    "sessions.count", "sessions.keys",
+    "tpl.exists", "tpl.setGlobal",
+    "upload.validate", "text.mask", "text.normalize",
 };
 const int kCanonicalNameCount =
     static_cast<int>(sizeof(kCanonicalNames) / sizeof(kCanonicalNames[0]));

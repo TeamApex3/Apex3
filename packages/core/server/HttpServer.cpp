@@ -1,5 +1,6 @@
 #include "server/HttpServer.h"
 
+#include "common/ApiMoreUtils.h"
 #include "common/Fs.h"
 #include "common/Platform.h"
 #include "common/Sha1.h"
@@ -1309,6 +1310,7 @@ void HttpServer::handleClient(unsigned long long clientHandle,
     sendResponse(client, response, request, config, keepAlive);
 
     long long millis = platform::monotonicMilliseconds() - startedMs;
+    apimore::recordRequest(response.status, millis);
     writeAccessLog(clientAddress, request, response.status, response.body.size(),
                    millis, config);
 

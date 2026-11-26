@@ -19,6 +19,7 @@ add_library(apex3_core STATIC
     common/Mail.cpp
     common/OperatorMath.h
     common/ApiExtraUtils.h
+    common/ApiMoreUtils.h
     common/CryptoExtra.h
     ast/Ast.h
     lexer/Lexer.cpp
