@@ -7,7 +7,7 @@ Bu klasör Apex3'ü **sırayla** öğreten dersleri içerir. Her ders bir öncek
 1. Dersi baştan sona oku.
 2. Örnek kodu `<apex3>...</apex3>` içine kopyalayıp `apex3 run dosya.apex3` ile çalıştır.
 3. Alıştırmayı **kendin yaz**, sonra çözüme bak.
-4. Takılırsan `apex3 help api` (359 adres) ve `apex3 lint dosya.apex3` (kanonik öneri) kullan.
+4. Takılırsan `apex3 help api` (401 adres) ve `apex3 lint dosya.apex3` (kanonik öneri) kullan.
 
 Bu dersler **yalnızca `docs/egitim/` klasöründeki `.md` dosyalarıdır**; `apex3 help` konu listesine girmez, CLI'ya gömülmez. Normal yardım olduğu gibi kalır.
 
@@ -34,7 +34,8 @@ Bu dersler **yalnızca `docs/egitim/` klasöründeki `.md` dosyalarıdır**; `ap
 > yardımcıları, güvenli dosya yazımı, DB upsert/count/exists ve istek/yanıt
 > yardımcıları) bu 13 derse eklenmedi; imza ve örnekler için
 > [API referansına](../api-reference.md) ve [dil referansı §5.8'e](../language.md#58-extended-konueylem-helpers)
-> bak. Çalışma zamanındaki güncel liste 40 namespace / 359 adrestir.
+> bak. **Phase 44 eki:** 42 kanonik adres daha eklendi (eski ad yok); çalışma
+> zamanındaki güncel liste 40 namespace / 401 adrestir.
 
 ## Üç altın kural
 
@@ -44,4 +45,4 @@ Bu dersler **yalnızca `docs/egitim/` klasöründeki `.md` dosyalarıdır**; `ap
 
 ## İki motor kuralı
 
-Apex3'te tree (AST) ve VM (bayt kodu) motoru vardır. Bir API eklediğinde veya değiştirdiğinde **ikisi de aynı çıktıyı ve aynı hata metnini** vermek zorundadır. Testler bunu zaten denetler (**342 test, 0 hata**).
+Apex3'te tree (AST) ve VM (bayt kodu) motoru vardır. Bir API eklediğinde veya değiştirdiğinde **ikisi de aynı çıktıyı ve aynı hata metnini** vermek zorundadır. Testler bunu zaten denetler (**348 test, 0 hata**).

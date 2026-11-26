@@ -579,8 +579,9 @@ already the password-hash verifier). See `examples/modern-api.apex3`.
 
 ### 5.8 Extended `konu.eylem` helpers
 
-Phase 42 adds 38 canonical-only addresses; both engines register and test all
-of them. The authoritative signatures are in [api-reference.md](api-reference.md).
+Phase 42 added 38 canonical-only addresses; Phase 44 added 42 more, for
+**401 total across 40 namespaces**. Both engines register and test every address.
+The authoritative signatures are in [api-reference.md](api-reference.md).
 
 ```apex3
 io.write(json.pretty('{"a":1}'));                  // indented JSON text

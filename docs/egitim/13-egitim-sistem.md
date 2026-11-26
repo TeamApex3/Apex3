@@ -99,7 +99,7 @@ io.write(json.write(json.keys(app.config())) + "\n");
 
 ## Eğitim tamamlandı
 
-Artık bu 13 derste **39 namespace / 321 kanonik adresin tamamını** sırayla gördün. Phase 42 ile toplam **40 namespace / 359 adres** oldu; yeni ekler için [API referansına](../api-reference.md) ve [dil referansı §5.8'e](../language.md#58-extended-konueylem-helpers) bak. Tek kuralı hatırla:
+Artık bu 13 derste **39 namespace / 321 kanonik adresin tamamını** sırayla gördün. Phase 42 ile 40 namespace / 359 adrese ulaşıldı; Phase 44'te 42 kanonik adres daha eklendi ve toplam **40 namespace / 401 adres** oldu. Yeni ekler için [API referansına](../api-reference.md) ve [dil referansı §5.8'e](../language.md#58-extended-konueylem-helpers) bak. Tek kuralı hatırla:
 
 ```apex3
 io.write(conv.str(42));   // yeni kod

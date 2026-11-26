@@ -813,6 +813,17 @@ Shared algorithms live in `common/UrlUtils.h`, `common/RequestUtils.h`,
 - ✅ 1 new config/registry test; **342 unit tests pass** on win64, win32 and
   POSIX/MSYS2, and both script-level suites pass in VM and tree modes.
 
+## Phase 44 — Canonical API expansion  ✅
+
+- ✅ 42 new canonical-only `konu.eylem` addresses (no legacy aliases);
+  `ApiNames.cpp` now advertises **401 unique addresses across 40 namespaces**,
+  with the 173 mapping rows unchanged.
+- ✅ Tree and VM engines register every new address; 6 new exact-output parity
+  tests in `tests/unit/test_vm.cpp`; **348 unit tests pass** on win64, win32 and
+  POSIX/MSYS2.
+- ✅ GitHub-only package distribution from Phase 43 is unchanged; no push to a
+  remote repository.
+
 ## Planned — Database system (decisions)
 
 Direction agreed after the system-driver fix: make driver *selection* smarter

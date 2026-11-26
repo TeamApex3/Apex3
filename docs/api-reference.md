@@ -1,8 +1,8 @@
 ﻿# Apex3 API Reference
 
-Bu belge `packages/core/common/ApiNames.cpp` içindeki `kCanonicalNames[]` ve `kMappings[]` tablolarından üretilmiştir. Her kanonik adres `konu.eylem` kuralına uyar: kısa bir konu (namespace) ve kısa bir eylem (alan) bir noktayla ayrılır. VM (bayt kodu) ve tree (AST) motorları **her adresi aynı imza ve aynı davranışla** uygular; `docs/language.md` bölüm 5.2–5.7 ve `packages/core/interp/Interpreter.cpp` ile çapraz kontrol edilmiştir. Çalışma zamanındaki yetkili liste `apex3 help api` komutunun çıktısıdır; şüpheye düşüldüğünde kaynak kod ve bu komut esas alınmalıdır. Eski adlar (`kMappings[]` içindeki legacy karşılıkları) çalışmaya devam eder; `apex3 lint` kanonik adresi önerir.
+Bu belge `packages/core/common/ApiNames.cpp` içindeki `kCanonicalNames[]` ve `kMappings[]` tablolarından üretilmiştir. Her kanonik adres `konu.eylem` kuralına uyar: kısa bir konu (namespace) ve kısa bir eylem (alan) bir noktayla ayrılır. VM (bayt kodu) ve tree (AST) motorları **her adresi aynı imza ve aynı davranışla** uygular; `docs/language.md` bölüm 5.2–5.7 ve `packages/core/interp/Interpreter.cpp` ile çapraz kontrol edilmiştir. Çalışma zamanındaki yetkili kanonik liste `apex3 help api` komutunun çıktısıdır; bu komut `kCanonicalNames[]` içindeki 310 kanonik adı ve eşleme tablosunu gösterir. Aşağıdaki 401 benzersiz adres sayısı, kanonik adlar ile eşlemelerin kanonik hedeflerinin birleşimini kapsar; şüpheye düşüldüğünde kaynak kod ve bu komut esas alınmalıdır. Eski adlar (`kMappings[]` içindeki legacy karşılıkları) çalışmaya devam eder; `apex3 lint` kanonik adresi önerir.
 
-**Özet:** 359 benzersiz adres, 40 namespace, 173 eşleme satırı (biri öz-eşleme: `sys.version` → `sys.version`; dolayısıyla 172 gerçek eski ad). Global uyumluluk fonksiyonları (`Write`, `str`, `len`, `int`, `esc`, `now`, `gc`, `Error`, `TypeError`, `RangeError`, `setTimeout`, `setInterval`, `clearTimeout`, `clearInterval`, `header`, `query`, `body`, `status`, `cookie`, `session`, `setSession` vb.) çalışmaya devam eder; kayıt tablosunda yalnızca kanonik karşılıkları gösterilir. Global katman kaldırılmamıştır.
+**Özet:** 401 benzersiz adres, 40 namespace, 173 eşleme satırı (biri öz-eşleme: `sys.version` → `sys.version`; dolayısıyla 172 gerçek eski ad). Global uyumluluk fonksiyonları (`Write`, `str`, `len`, `int`, `esc`, `now`, `gc`, `Error`, `TypeError`, `RangeError`, `setTimeout`, `setInterval`, `clearTimeout`, `clearInterval`, `header`, `query`, `body`, `status`, `cookie`, `session`, `setSession` vb.) çalışmaya devam eder; kayıt tablosunda yalnızca kanonik karşılıkları gösterilir. Global katman kaldırılmamıştır.
 
 ### Global → kanonik eşleme tablosu
 
@@ -48,47 +48,47 @@ Bu belge `packages/core/common/ApiNames.cpp` içindeki `kCanonicalNames[]` ve `k
 
 | Namespace | Adres sayısı |
 |---|---:|
-| `app` | 2 |
-| `arr` | 36 |
+| `app` | 6 |
+| `arr` | 38 |
 | `cache` | 13 |
-| `check` | 12 |
+| `check` | 13 |
 | `clock` | 15 |
 | `conv` | 3 |
-| `cron` | 3 |
-| `crypto` | 12 |
+| `cron` | 5 |
+| `crypto` | 15 |
 | `csrf` | 3 |
 | `csv` | 4 |
-| `db` | 19 |
+| `db` | 21 |
 | `enc` | 6 |
 | `err` | 3 |
-| `fs` | 17 |
-| `html` | 2 |
-| `i18n` | 3 |
+| `fs` | 21 |
+| `html` | 3 |
+| `i18n` | 5 |
 | `io` | 1 |
-| `json` | 11 |
-| `log` | 10 |
-| `mail` | 2 |
+| `json` | 12 |
+| `log` | 11 |
+| `mail` | 5 |
 | `math` | 24 |
-| `net` | 9 |
+| `net` | 10 |
 | `path` | 9 |
 | `qs` | 2 |
 | `rate` | 4 |
 | `regex` | 4 |
-| `req` | 18 |
-| `res` | 9 |
+| `req` | 22 |
+| `res` | 13 |
 | `route` | 8 |
-| `sessions` | 14 |
+| `sessions` | 16 |
 | `sql` | 7 |
 | `sys` | 14 |
 | `test` | 6 |
-| `text` | 24 |
-| `tpl` | 3 |
-| `upload` | 4 |
+| `text` | 26 |
+| `tpl` | 5 |
+| `upload` | 5 |
 | `url` | 4 |
 | `vm` | 2 |
 | `ws` | 11 |
 | `xml` | 6 |
-| **Toplam** | **359** |
+| **Toplam** | **401** |
 
 ## Namespace referansları
 
@@ -97,7 +97,11 @@ Bu belge `packages/core/common/ApiNames.cpp` içindeki `kCanonicalNames[]` ve `k
 | Adres | İmza | Amaç | Eski ad |
 |---|---|---|---|
 | `app.config` | `()` | config.xml'in güvenli alt kümesini [anahtar,değer] çiftleri olarak döndürür (sırlar çıkarılır) | — |
+| `app.debug` | `()` | hata ayrıntıları açık veya live modda true | — |
+| `app.health` | `()` | durum, sürüm ve platform bilgisini çiftler olarak döndürür | — |
 | `app.info` | `([key])` | Çalışma zamanı bilgilerini verir; anahtar verilirse tek değer, verilmezse tam bilgi sayfası | `Apex3.Info` |
+| `app.metrics` | `()` | istek sayımı/error/toplam süre sayaçlarını çiftler olarak döndürür | — |
+| `app.setting` | `(key)` | güvenli config değerini döndürür, bilinmeyen anahtarda nil | — |
 
 ### arr
 
@@ -117,6 +121,7 @@ Bu belge `packages/core/common/ApiNames.cpp` içindeki `kCanonicalNames[]` ve `k
 | `arr.flatten` | `(a)` | İç içe dizileri tek düzeye indirger | `array.flatten` |
 | `arr.groupBy` | `(a, fn)` | Geri çağrının ürettiği anahtara göre öğeleri gruplar | — |
 | `arr.has` | `(a, v)` | Değer dizide var mı, bool döndürür | `array.contains` |
+| `arr.indexBy` | `(rows, key)` | satırları alan değerine göre [değer,satır] çiftlerine indeksler | — |
 | `arr.intersect` | `(a, b)` | İki dizinin ortak benzersiz öğelerini döndürür | — |
 | `arr.join` | `(a, b)` | İki diziyi birleştirip yeni bir dizi döndürür | `array.concat` |
 | `arr.last` | `(a)` | Son öğeyi, boş dizide nil döndürür | `array.last` |
@@ -124,6 +129,7 @@ Bu belge `packages/core/common/ApiNames.cpp` içindeki `kCanonicalNames[]` ve `k
 | `arr.max` | `(a[, fn])` | En büyük öğeyi döndürür; fn verilirse karşılaştırma anahtarını üretir | — |
 | `arr.min` | `(a[, fn])` | En küçük öğeyi döndürür; fn verilirse karşılaştırma anahtarını üretir | — |
 | `arr.partition` | `(a, fn)` | Öğeleri koşula uyan ve uymayan olarak iki diziye ayırır | — |
+| `arr.pluck` | `(rows, key)` | her satırda alanın değerini (yoksa nil) döndürür | — |
 | `arr.pop` | `(a)` | Son öğeyi çıkarıp döndürür (yerinde) | `array.pop` |
 | `arr.pos` | `(a, v)` | Değerin ilk indisini, bulunamazsa -1 döndürür | `array.indexOf` |
 | `arr.put` | `(a, i, v)` | i indisine değer yerleştirir; gerekirse diziyi genişletir | `array.insert` |
@@ -174,6 +180,7 @@ Bu belge `packages/core/common/ApiNames.cpp` içindeki `kCanonicalNames[]` ve `k
 | `check.regex` | `(v, pattern)` | Metin düzenli ifade desenle eşleşiyor mu, bool döndürür | `validation.regex` |
 | `check.required` | `(v)` | Değer boş veya yanlış değil mi, bool döndürür | `validation.required` |
 | `check.url` | `(v)` | Değer geçerli bir URL mi, bool döndürür | `validation.url` |
+| `check.validate` | `(rules, values)` | doğrulama hatalarını [alan,kural] çiftleri olarak döndürür | — |
 
 ### clock
 
@@ -209,7 +216,9 @@ Bu belge `packages/core/common/ApiNames.cpp` içindeki `kCanonicalNames[]` ve `k
 |---|---|---|---|
 | `cron.cancel` | `(id)` | Zamanlanmış işi iptal eder, bool döndürür | — |
 | `cron.every` | `(interval, fn)` | İşlevi verilen aralıkla tekrarlar ve zamanlayıcı kimliği döndürür | — |
+| `cron.list` | `()` | motorun yerel zamanlayıcılarını [id,period] çiftleri olarak listeler | — |
 | `cron.once` | `(interval, fn)` | İşlevi gecikmeden sonra bir kez çalıştırır; `ms`, `500ms`, `5s`, `1m`, `1h` kabul edilir | — |
+| `cron.status` | `(id)` | zamanlayıcı aktifse true | — |
 
 ### crypto
 
@@ -221,8 +230,11 @@ Bu belge `packages/core/common/ApiNames.cpp` içindeki `kCanonicalNames[]` ve `k
 | `crypto.eq` | `(a, b)` | İki değeri sabit zamanlı karşılaştırır | `crypto.constantTimeEquals` |
 | `crypto.hash` | `(pw)` | Parolayı PBKDF2-HMAC-SHA256 ile saklanabilir biçimde öğeler | `crypto.passwordHash` |
 | `crypto.hmac` | `(key, msg)` | ANAHTAR ve ileti için HMAC-SHA256 özeti üretir | `crypto.hmacSha256` |
+| `crypto.jwtSign` | `(payloadJson, key)` | HS256 base64url JWT imzalar | — |
+| `crypto.jwtVerify` | `(token, key)` | imzayı doğrular ve payload JSON'unu çıkarır, geçersizse false | — |
 | `crypto.pbkdf2` | `(password, salt[, iterations[, length]])` | PBKDF2-HMAC-SHA256 türetimini küçük harfli hex olarak verir (1..1000000 tur, 1..1024 bayt) | — |
 | `crypto.random` | `(n)` | n adet rastgele bayt üretir | `crypto.randomBytes` |
+| `crypto.randomInt` | `(max)` | [0,max) aralığında güvenli rastgele tamsayı | — |
 | `crypto.sha256` | `(s)` | Metnin SHA-256 özetini döndürür | — |
 | `crypto.sign` | `(key, msg)` | Küçük harfli onaltılık HMAC-SHA256 imzası üretir | — |
 | `crypto.uuid` | `()` | Rastgele bir UUID dizesi üretir | — |
@@ -255,10 +267,12 @@ Bu belge `packages/core/common/ApiNames.cpp` içindeki `kCanonicalNames[]` ve `k
 | `db.driver` | `(h)` | Bağlantıda kullanılan sürücünün adını döndürür | — |
 | `db.drivers` | `()` | Makinede kullanılabilir veritabanı sürücülerini listeler | — |
 | `db.exec` | `(h, sql[, params])` | Parametreli SQL deyimini çalıştırır, satır döndürmez | — |
+| `db.execMany` | `(conn, sql, batches)` | hazırlanmış deyimi her parametre kümesi için çalıştırır, değişen satır sayısını döndürür | — |
 | `db.exists` | `(h, sql[, params])` | Sorgu en az bir satır döndürüyorsa true verir | — |
 | `db.first` | `(h, sql[, params[, options]])` | Sorgunun ilk sonuç satırını veya nil döndürür | — |
 | `db.lastId` | `(h)` | Son eklemenin oluşturduğu satır kimliğini verir | — |
 | `db.open` | `([dsn[, user[, password]]])` | DSN veya yapılandırılmış bağlantı adıyla bağlantı açıp tamsayı tanıtıcı döndürür | — |
+| `db.paginate` | `(conn, sql, page, perPage)` | toplam/sayfa üstverisi + satırları döndürür | — |
 | `db.poolStats` | `()` | Bağlantı havuzunun boşta/açık/yeniden kullanılan istatistiklerini verir | — |
 | `db.query` | `(h, sql[, params[, options]])` | Sorguyu çalıştırıp ilk satır başlık olmak üzere satır dizisi döndürür | — |
 | `db.release` | `(h, name)` | Adlandırılmış savepoint'i serbest bırakır | — |
@@ -293,7 +307,9 @@ Bu belge `packages/core/common/ApiNames.cpp` içindeki `kCanonicalNames[]` ve `k
 | Adres | İmza | Amaç | Eski ad |
 |---|---|---|---|
 | `fs.append` | `(p, data)` | Veriyi dosyanın sonuna ekler | `fs.appendFile` |
+| `fs.atomicWrite` | `(path, data)` | güvenli göreli yola geçici dosya + taşıma ile yazar | — |
 | `fs.copy` | `(from, to)` | Dosyayı yeni yola kopyalar | — |
+| `fs.ensureDir` | `(path)` | dizin ve üst dizinleri oluşturur | — |
 | `fs.find` | `(pat)` | Glob desenle eşleşen dosya yollarını döndürür | `fs.glob` |
 | `fs.glob` | `(pat)` | Glob desenle eşleşen dosya yollarını döndürür | — |
 | `fs.has` | `(p)` | Dosya veya dizin mevcut mu, bool döndürür | `fs.exists` |
@@ -305,7 +321,9 @@ Bu belge `packages/core/common/ApiNames.cpp` içindeki `kCanonicalNames[]` ve `k
 | `fs.readLines` | `(p)` | Dosyayı satır dizisi olarak okur | — |
 | `fs.remove` | `(p)` | Dosyayı veya dizini siler | — |
 | `fs.safeWrite` | `(p, data)` | Yalnızca güvenli göreli yollara yazar; gerekli dizinleri oluşturur, aksi halde false | — |
+| `fs.size` | `(path)` | dosya boyutunu, yoksa -1 döndürür | — |
 | `fs.stat` | `(p)` | Dosya türü ve boyut gibi bilgileri döndürür | — |
+| `fs.temp` | `([prefix])` | geçici dosya yolu üretir (dosya oluşturmaz) | — |
 | `fs.write` | `(p, data)` | Veriyi dosyaya yazar (üzerine yazar) | `fs.writeFile` |
 | `fs.writeJson` | `(p, v)` | Değeri JSON olarak dosyaya yazar | — |
 | `fs.writeLines` | `(p, lines)` | Satır dizisini dosyaya yazar | — |
@@ -316,13 +334,16 @@ Bu belge `packages/core/common/ApiNames.cpp` içindeki `kCanonicalNames[]` ve `k
 |---|---|---|---|
 | `html.attr` | `(s)` | Metni HTML öznitelik değeri için kaçışlar | `string.htmlAttr` |
 | `html.escape` | `(s)` | Metni HTML gövdesi için kaçışlar | `string.html` |
+| `html.sanitize` | `(value)` | tüm işaretleme karakterlerini güvenli biçimde kaçırır | — |
 
 ### i18n
 
 | Adres | İmza | Amaç | Eski ad |
 |---|---|---|---|
+| `i18n.formatDate` | `(epoch[, format])` | epoch'u UTC tarih biçimine dönüştürür (varsayılan %Y-%m-%d) | — |
 | `i18n.has` | `(key)` | Anahtar geçerli veya yedek katalogda var mı, bool döndürür | — |
 | `i18n.locale` | `()` | Etkin yerel ayar kodunu (ör. `en`) döndürür | — |
+| `i18n.plural` | `(key, count)` | count=1 için tekil, diğerleri için .plural anahtarını çevirir | — |
 | `i18n.t` | `(key[, vars])` | Yerel ayar kataloğundan çeviri metnini döndürür | — |
 
 ### io
@@ -341,6 +362,7 @@ Bu belge `packages/core/common/ApiNames.cpp` içindeki `kCanonicalNames[]` ve `k
 | `json.has` | `(o, k)` | [anahtar,değer] nesnesinde alan var mı, bool döndürür | — |
 | `json.keys` | `(o)` | Nesnenin tüm anahtarlarını dizi olarak döndürür | — |
 | `json.merge` | `(a, b)` | İki [anahtar,değer] nesnesini tek nesnede birleştirir | — |
+| `json.path` | `(text, path)` | JSON metninde nokta yoluyla değer okur, yoksa nil | — |
 | `json.pretty` | `(s)` | JSON metnini iki boşluklu girintili ve okunabilir biçime getirir | — |
 | `json.read` | `(s)` | JSON metnini [anahtar,değer] çiftleri yapısına çevirir | `json.parse` |
 | `json.set` | `(o, k, v)` | Alana değer atar (yerinde) ve nesneyi döndürür | — |
@@ -361,12 +383,16 @@ Bu belge `packages/core/common/ApiNames.cpp` içindeki `kCanonicalNames[]` ve `k
 | `log.time` | `(label)` | Verilen etiketle süre ölçümünü başlatır | — |
 | `log.timeEnd` | `(label)` | Ölçümü bitirip geçen milisaniyeyi döndürür; bilinmeyen etikette -1 | — |
 | `log.warn` | `(v[, ...])` | Uyarı mesajı olarak değerleri yazdırır | `console.warn` |
+| `log.with` | `(context, message)` | bağlam önekli satırı günlüğe/repl çıktısına yazar | — |
 
 ### mail
 
 | Adres | İmza | Amaç | Eski ad |
 |---|---|---|---|
+| `mail.attach` | `(options)` | MIME ekiyle mail gönderir, yapılandırılmamışsa false | — |
+| `mail.queue` | `(options)` | mesajı sürece özel kuyruğa ekler (arka plan gönderimi yok) | — |
 | `mail.send` | `(opts)` | Seçeneklerdeki alıcıya SMTP veya geliştirme spool'u ile e-posta gönderir | — |
+| `mail.template` | `(name, options)` | şablonu işleyip mail gönderir, yapılandırılmamışsa false | — |
 | `mail.validate` | `(address)` | Adresin geçerli e-posta biçiminde olup olmadığını bool olarak döndürür | — |
 
 ### math
@@ -411,6 +437,7 @@ Bu belge `packages/core/common/ApiNames.cpp` içindeki `kCanonicalNames[]` ve `k
 | `net.post` | `(url[, body[, headers]])` | POST isteği gönderip [durum, gövde] döndürür | `http.post` |
 | `net.put` | `(url[, body[, headers]])` | PUT isteği gönderip [durum, gövde] döndürür | `http.put` |
 | `net.request` | `(method, url[, body[, headers]])` | Belirtilen HTTP yöntemiyle istek gönderir | `http.request` |
+| `net.retry` | `(method, url[, body[, headers[, attempts[, backoffMs]]]])` | sınırlı HTTP yeniden denemesi, [status,body] döndürür | — |
 
 ### path
 
@@ -456,13 +483,17 @@ Bu belge `packages/core/common/ApiNames.cpp` içindeki `kCanonicalNames[]` ve `k
 | Adres | İmza | Amaç | Eski ad |
 |---|---|---|---|
 | `req.accepts` | `(mime)` | Accept başlığı verilen medya türünü kabul ediyorsa true döndürür (`*/*` ve `type/*` desteklenir; `q=0` reddedilir) | — |
+| `req.all` | `()` | tüm route + form alanlarını [anahtar,değer] çiftleri olarak döndürür (form üstünlük sağlar) | — |
 | `req.body` | `()` | İsteğin ham gövdesini metin olarak döndürür | — |
 | `req.cookie` | `(k)` | İstek çerezinden anahtarın değerini okur | — |
+| `req.cookies` | `()` | çerezleri [anahtar,değer] çiftleri olarak döndürür | — |
 | `req.file` | `(k)` | Yüklenen dosya parçasının ad, tür ve veri bilgisini döndürür | — |
 | `req.files` | `()` | Yüklenen tüm dosyaların dosya adlarını dizi olarak döndürür | `files` |
 | `req.form` | `(k)` | Form alanının değerini okur, yoksa boş dize döndürür | — |
 | `req.header` | `(k)` | İstek başlığının değerini okur (harf duyarsız) | — |
+| `req.headers` | `()` | istek başlıklarını [anahtar,değer] çiftleri olarak döndürür | — |
 | `req.host` | `()` | İstek sunucusunu döndürür; X-Forwarded-Host önceliklidir | — |
+| `req.input` | `(key)` | form/route parametrelerinden değer döndürür; eksikse nil | — |
 | `req.ip` | `()` | İstemci IP'sini döndürür; X-Forwarded-For ve X-Real-IP desteklenir | — |
 | `req.isJson` | `()` | Content-Type medya türü tam olarak `application/json` veya `+json` ile bitiyorsa true döndürür | — |
 | `req.json` | `()` | application/json istek gövdesini ayrıştırılmış olarak döndürür | `requests.json` |
@@ -478,12 +509,16 @@ Bu belge `packages/core/common/ApiNames.cpp` içindeki `kCanonicalNames[]` ve `k
 
 | Adres | İmza | Amaç | Eski ad |
 |---|---|---|---|
+| `res.clearCookie` | `(name)` | çerezi sonlandıran Set-Cookie başlığı ekler | — |
 | `res.cookie` | `(k, v)` | Yanıta çerez ayarlar | — |
 | `res.download` | `(path[, name])` | Güvenli göreli dosyayı `Content-Disposition: attachment` ile ham olarak yazar; dosya adı kaçış karakterlerinden arındırılır | — |
 | `res.file` | `(path)` | Güvenli göreli dosyanın içeriğini ham olarak yanıta yazar | — |
 | `res.header` | `(k, v)` | Yanıta HTTP başlığı ekler | — |
 | `res.json` | `(v[, status])` | Değeri JSON olarak yazıp içerik türünü ayarlar, isteğe bağlı durum kodu | `response.json` |
+| `res.noCache` | `()` | önbellekleme karşıtı yanıt başlıkları ekler | — |
 | `res.redirect` | `(url[, status])` | Yanıtı belirtilen URL'ye yönlendirir | — |
+| `res.render` | `(name, data)` | görünümü şablon verisiyle yanıta yazar, başarılıysa true | — |
+| `res.securityHeaders` | `()` | temel güvenlik yanıt başlıkları ekler | — |
 | `res.send` | `(v[, status])` | Değeri ham olarak yazdırır, isteğe bağlı durum kodu | — |
 | `res.status` | `(code)` | Yanıtın HTTP durum kodunu ayarlar | — |
 | `res.type` | `(mime)` | Yanıtın Content-Type başlığını ayarlar | — |
@@ -506,12 +541,14 @@ Bu belge `packages/core/common/ApiNames.cpp` içindeki `kCanonicalNames[]` ve `k
 | Adres | İmza | Amaç | Eski ad |
 |---|---|---|---|
 | `sessions.clear` | `()` | Oturum verilerini temizler, vardıysa true döndürür | — |
+| `sessions.count` | `()` | aktif oturum sayısını döndürür | — |
 | `sessions.del` | `(k)` | Oturumdan anahtarı siler, bool döndürür | — |
 | `sessions.flashGet` | `(k)` | Tek kullanımlık oturum mesajını okur ve siler, yoksa boş dize | `flash_get` |
 | `sessions.flashSet` | `(k, v)` | Tek kullanımlık oturum mesajı yazar | `flash_set` |
 | `sessions.get` | `(k)` | Oturumdaki anahtarın değerini döndürür, yoksa boş dize | — |
 | `sessions.has` | `(k)` | Oturumda anahtar var mı, bool döndürür | — |
 | `sessions.id` | `()` | Geçerli oturum kimliğini döndürür | — |
+| `sessions.keys` | `()` | aktif oturum kimliklerini döndürür | — |
 | `sessions.regenerate` | `()` | Yeni oturum kimliği üretip oturumu ve CSRF token'ını sıfırlar | — |
 | `sessions.set` | `(k, v)` | Oturuma anahtar ve değer yazar | — |
 | `sessions.touch` | `()` | Son etkinlik zaman damgasını oturuma yazar | `session_touch` |
@@ -574,7 +611,9 @@ Bu belge `packages/core/common/ApiNames.cpp` içindeki `kCanonicalNames[]` ve `k
 | `text.join` | `(a, sep)` | Dize dizisini ayırıcı ile birleştirir | `string.join` |
 | `text.lines` | `(s)` | Metni satır dizisine böler | `string.lines` |
 | `text.lower` | `(s)` | Metni küçük harfe çevirir | `string.lower` |
+| `text.mask` | `(value, visible)` | son `visible` karakter dışında maskeler | — |
 | `text.match` | `(s, regex)` | Düzenli ifadeyle eşleşen alt dizilerin listesini döndürür | — |
+| `text.normalize` | `(value)` | boşlukları tek boşluğa indirger | — |
 | `text.pad` | `(s, len[, fill])` | Metni verilen uzunluğa doldurur; varsayılan dolgu boşluktur | `string.padLeft`, `string.padRight` |
 | `text.pos` | `(s, needle)` | Alt dizenin ilk konumunu, yoksa -1 döndürür | `string.indexOf` |
 | `text.repeat` | `(s, n)` | Metni n kez tekrarlar | `string.repeat` |
@@ -595,9 +634,11 @@ Bu belge `packages/core/common/ApiNames.cpp` içindeki `kCanonicalNames[]` ve `k
 
 | Adres | İmza | Amaç | Eski ad |
 |---|---|---|---|
+| `tpl.exists` | `(name)` | görünümün var olup olmadığını bool döndürür | — |
 | `tpl.layout` | `(name, content[, data])` | İçeriği adlandırılmış şablon yerleşimine yerleştirir | — |
 | `tpl.partial` | `(name[, data])` | Adlandırılmış kısmi şablonu veriyle işler | — |
 | `tpl.render` | `(source, pairs)` | Verilen `{{placeholder}}` kaynak metnini `[key,value]` çiftleriyle işler (HTML kaçışı açık) | — |
+| `tpl.setGlobal` | `(key, value)` | iki motorun şablonlarına ortak global değer ekler | — |
 
 ### upload
 
@@ -607,6 +648,7 @@ Bu belge `packages/core/common/ApiNames.cpp` içindeki `kCanonicalNames[]` ve `k
 | `upload.info` | `(name)` | Dosya adı, içerik türü ve boyut bilgisini döndürür | — |
 | `upload.meta` | `(name)` | `filename`, `contentType` ve `size` çiftlerini döndürür; dosya yoksa nil | — |
 | `upload.save` | `(name, dir)` | Yüklenen dosyayı güvenli yükleme dizinine kaydeder | — |
+| `upload.validate` | `(name, maxBytes, extensions)` | yüklenen dosyanın boyut/uzantı kuralına uymasını denetler | — |
 
 ### url
 
