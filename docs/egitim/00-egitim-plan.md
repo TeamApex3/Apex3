@@ -44,4 +44,4 @@ Bu dersler **yalnızca `docs/egitim/` klasöründeki `.md` dosyalarıdır**; `ap
 
 ## İki motor kuralı
 
-Apex3'te tree (AST) ve VM (bayt kodu) motoru vardır. Bir API eklediğinde veya değiştirdiğinde **ikisi de aynı çıktıyı ve aynı hata metnini** vermek zorundadır. Testler bunu zaten denetler (**341 test, 0 hata**).
+Apex3'te tree (AST) ve VM (bayt kodu) motoru vardır. Bir API eklediğinde veya değiştirdiğinde **ikisi de aynı çıktıyı ve aynı hata metnini** vermek zorundadır. Testler bunu zaten denetler (**342 test, 0 hata**).

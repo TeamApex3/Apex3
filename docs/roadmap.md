@@ -797,6 +797,22 @@ Shared algorithms live in `common/UrlUtils.h`, `common/RequestUtils.h`,
   win64, win32 and POSIX/MSYS2, and both script-level suites pass in VM and
   tree modes.
 
+## Phase 43 — Serverless package distribution
+
+- ✅ `APEX3_REGISTRY_URL` / `APEX3_REGISTRY_URLS` add static registry URLs
+  without editing `config.xml`; `--registry <url>` replaces them for one command.
+  Package install/cache paths now honor `${ENV:NAME}` expansion.
+- ✅ `.github/workflows/release.yml` publishes on `v*` tags: win64, win32 and
+  Linux are built/tested, installers are produced, the official
+  `@Apex3/hello` smoke-test package is packed, and `index.xml` + `SHA256SUMS`
+  are generated from the release assets. No package server or Cloudflare
+  bucket is required; GitHub Releases is the only host.
+- ✅ `installer/build-release-index.ps1` derives package name/version from each
+  `.apackage` manifest and writes registry URLs with the exact release tag and
+  SHA-256 checksums.
+- ✅ 1 new config/registry test; **342 unit tests pass** on win64, win32 and
+  POSIX/MSYS2, and both script-level suites pass in VM and tree modes.
+
 ## Planned — Database system (decisions)
 
 Direction agreed after the system-driver fix: make driver *selection* smarter

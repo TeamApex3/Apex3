@@ -353,8 +353,9 @@ and subdirectories).
 | `vm.enabled` | `true` | Bytecode VM (true) / tree walker (false) |
 | `extensions` | `.apex3,.apx3` | Recognized file extensions |
 | `dependencies` | — | Package dependencies |
-| `packages.registry` | — | `index.xml` registry URLs |
-| `packages.install-dir` | `apex3_packages` | Install directory |
+| `packages.registry` | — | `index.xml` registry URLs (also settable via `APEX3_REGISTRY_URL` / `APEX3_REGISTRY_URLS`) |
+| `packages.cache-dir` | `~/.apex3/cache` | Download cache (`${ENV:NAME}` expansion supported) |
+| `packages.install-dir` | `apex3_packages` | Install directory (`${ENV:NAME}` expansion supported) |
 | `security.deny` | — | Extra deny-list globs (comma-separated) |
 | `security.hidden` | `on` | Deny hidden files/dirs (`.git`, `.env`...) |
 | `security.hosts` | *(built-in)* | `Host:` allowlist; `*` disables |

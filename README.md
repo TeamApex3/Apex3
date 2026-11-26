@@ -50,7 +50,7 @@ A server-side and **live** programming language and runtime embedded in HTML. Si
 - **Phase 40 — Sıralı eğitim seti:** ✅ 13 ders + plan (`docs/egitim/`), ilk **321 kanonik adres** sırayla ve alıştırmalarla öğretiliyor; yalnızca `.md` dosyaları, `apex3 help` içine girmez — [docs/egitim/00-egitim-plan.md](docs/egitim/00-egitim-plan.md)
 - **Phase 42 — Operators + `konu.eylem` expansion:** ✅ 359 canonical addresses across 40 namespaces, including `regex.*`, AES-GCM/PBKDF2, URL/path/JSON helpers, safe file writes, DB upsert/count/exists and request/response utilities; both engines register and test every address — [docs/api-reference.md](docs/api-reference.md)
 
-**341 unit tests, 0 errors** (win64, win32 **and POSIX/MSYS2 verified**; Linux + Windows CI via GitHub Actions); engine parity (VM ≡ tree) included.
+**342 unit tests, 0 errors** (win64, win32 **and POSIX/MSYS2 verified**; Linux + Windows CI via GitHub Actions); engine parity (VM ≡ tree) included.
 
 Details: [docs/roadmap.md](docs/roadmap.md), [docs/language.md](docs/language.md), [docs/database.md](docs/database.md), [docs/packages.md](docs/packages.md).
 
@@ -111,7 +111,7 @@ extra CMake option needed:
 ```sh
 cmake -S . -B build-linux -DCMAKE_BUILD_TYPE=Release
 cmake --build build-linux -j"$(nproc)"
-./build-linux/bin/apex3_tests        # 341 tests, 0 errors
+./build-linux/bin/apex3_tests        # 342 tests, 0 errors
 ./build-linux/bin/apex3 help
 ```
 
@@ -242,6 +242,13 @@ Outputs under `dist/`:
   extract and run `install.ps1`
 - If Inno Setup 6 is installed, additionally
   `Apex3-Setup-<version>-<arch>-InnoSetup.exe` (GUI) is produced
+
+For production releases, push a `v*` tag: `.github/workflows/release.yml`
+builds/tests all three targets, generates `index.xml` and `SHA256SUMS`, and
+publishes the assets to **GitHub Releases**. No package server is needed —
+set `APEX3_REGISTRY_URL` to the release's `index.xml` URL (or pass
+`--registry <url>`) and install by package name. See
+[docs/packages.md](docs/packages.md).
 
 The installer file consists of the exe with an appended ZIP and 16-byte tail
 (`[exe][zip][signature + size]`); it self-extracts: while the exe runs, the

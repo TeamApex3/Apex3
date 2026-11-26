@@ -27,8 +27,11 @@
   </dependencies>
 
   <packages>
-    <!-- <registry url="https://example.com/apex3/index.xml"/> -->
+    <!-- Sunucu gerekmez: statik index.xml GitHub Release icinde durabilir. -->
+    <!-- <registry url="https://github.com/OWNER/REPO/releases/latest/download/index.xml"/> -->
+    <!-- Alternatif: APEX3_REGISTRY_URL ortam degiskeni (config.xml'e gerek yok). -->
     <install-dir>apex3_packages</install-dir>
+    <!-- <cache-dir>${ENV:USERPROFILE}/.apex3/cache</cache-dir> -->
   </packages>
 
   <!-- Adlandirilmis veritabani baglantilari: db.open() / db.open("app") -->

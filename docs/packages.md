@@ -36,6 +36,43 @@ apex3 -g ...                                 # global operation (backup: -g flag
 
 **No code is executed during installation** (no post-install script).
 
+## Hosting without a server (GitHub Releases)
+
+A static `index.xml` is enough; Apex3 never needs a package API. The easiest
+production setup is a GitHub Release:
+
+1. Push a `v*` tag.
+2. `.github/workflows/release.yml` builds/tests win64, win32 and Linux, creates
+   installers, packs `packages/official/hello` into an `.apackage`, writes
+   `index.xml` + `SHA256SUMS`, and uploads everything as release assets.
+3. Point the CLI at the immutable `latest` asset URL:
+
+```powershell
+$env:APEX3_REGISTRY_URL = "https://github.com/OWNER/REPO/releases/latest/download/index.xml"
+apex3 -i @Apex3/hello
+```
+
+`APEX3_REGISTRY_URLS` accepts comma-separated mirrors. For a one-off command,
+`--registry <url>` replaces config/env registries entirely:
+
+```powershell
+apex3 --registry https://github.com/OWNER/REPO/releases/latest/download/index.xml -i @Apex3/hello
+```
+
+The workflow derives `OWNER/REPO` from `github.repository`, so no URL is
+hard-coded in the source. `index.xml` entries always include a `sha256` from the
+uploaded artifact. For another static host (R2 public bucket, Pages, a LAN
+folder served over HTTP), run the generator with `-BaseUrl`:
+
+```powershell
+pwsh -NoProfile -File installer/build-release-index.ps1 `
+  -DistDir dist -Repo owner/repo -Tag v0.1.0 `
+  -BaseUrl https://static.example.com/apex3
+```
+
+`-Repo`/`-Tag` are still required as metadata; `-BaseUrl` replaces the package
+URL prefix while checksums stay identical.
+
 ## `config.xml`
 
 ```xml
@@ -52,7 +89,7 @@ apex3 -g ...                                 # global operation (backup: -g flag
   <packages>
     <registry url="https://example.com/apex3/index.xml"/>
     <install-dir>apex3_packages</install-dir>
-    <!-- <cache-dir>%USERPROFILE%/.apex3/cache</cache-dir> -->
+    <!-- <cache-dir>${ENV:USERPROFILE}/.apex3/cache</cache-dir> -->
   </packages>
 </config>
 ```
@@ -88,7 +125,9 @@ No central server required.
 </registry>
 ```
 
-If `sha256` is given, the downloaded archive is verified.
+If `sha256` is given, the downloaded archive is verified. Release builds create
+this file with `installer/build-release-index.ps1`; the same script writes
+`SHA256SUMS` for installers, archives, manifests and packages.
 
 ## `apex3.lock`
 
