@@ -1291,6 +1291,32 @@ APX_TEST(api_all_canonical_names_resolve_in_both_engines) {
         expected += "function";
     }
     checkProgram(code, expected);
+
+    // These 55 addresses had no dedicated example test. Keep them named here
+    // so a future registry/engine regression cannot hide behind the generic
+    // loop above. Referencing a native function has no side effects: only
+    // calling it does, so unsafe APIs (sys.exit, test.fail, cron.every, ...)
+    // are covered safely.
+    static const char* const kPreviouslyUntested[] = {
+        "arr.clear", "arr.del", "arr.has", "arr.join", "arr.put",
+        "arr.reverse", "arr.slice", "clock.add", "clock.repeat", "clock.sleep",
+        "clock.stopAfter", "clock.stopRepeat", "crypto.random", "enc.unurl",
+        "enc.url", "fs.glob", "fs.make", "log.clear", "log.table",
+        "math.ceil", "math.clamp", "math.lerp", "math.num", "math.rand",
+        "math.randInt", "math.sign", "math.sqrt", "math.trunc", "path.base",
+        "path.dir", "path.ext", "path.norm", "res.send", "route.delete",
+        "route.patch", "route.post", "route.put", "sessions.storeClear",
+        "sys.arch", "sys.env", "sys.exit", "sys.home", "sys.kill", "sys.pid",
+        "sys.platform", "sys.tmp", "sys.uptime", "sys.version", "sys.wait",
+        "text.ends", "text.has", "text.pad", "text.repeat", "text.starts",
+        "vm.memory"
+    };
+    for (std::size_t i = 0;
+         i < sizeof(kPreviouslyUntested) / sizeof(kPreviouslyUntested[0]); ++i) {
+        checkProgram("io.write(conv.str(typeof " +
+                         std::string(kPreviouslyUntested[i]) + "));",
+                     "function");
+    }
 }
 
 APX_TEST(vm_parity_canonical_io_conv_err) {
@@ -1626,6 +1652,23 @@ APX_TEST(vm_parity_cache_file_snapshot) {
     std::remove(file.c_str());
     checkParity("cache.save(1);");
     checkParity("cache.load(1);");
+}
+
+APX_TEST(vm_parity_request_globals_include_body) {
+    RequestData request;
+    request.method = "POST";
+    request.path = "/submit";
+    request.query = "a=1";
+    request.body = "name=ali&surname=veli";
+    request.headers.push_back(std::make_pair("Content-Type", "text/plain"));
+    checkProgramWithRequest(
+        "io.write(request.method); io.write('|');"
+        "io.write(request.path); io.write('|');"
+        "io.write(request.query); io.write('|');"
+        "io.write(request.body); io.write('|');"
+        "io.write(request.headers[0]);",
+        "POST|/submit|a=1|name=ali&surname=veli|Content-Type: text/plain",
+        request);
 }
 
 APX_TEST(vm_parity_req_proxy_metadata) {

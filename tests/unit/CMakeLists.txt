@@ -25,6 +25,7 @@ add_executable(apex3_tests
     test_embedded.cpp
     test_selfextract.cpp
     test_tls.cpp
+    test_runtime.cpp
 )
 if(APEX3_TARGET_WINDOWS)
     target_sources(apex3_tests PRIVATE "${CMAKE_BINARY_DIR}/apex3_assets.rc")

@@ -363,7 +363,8 @@ APX_TEST(config_extended_api_sections) {
         "  <template dir=\"views2\"/>\n"
         "  <i18n dir=\"lang\" locale=\"tr\" fallback=\"en\"/>\n"
         "  <mail host=\"smtp.local\" port=\"2525\" from=\"bot@example.com\"\n"
-        "        file=\"mail.log\" timeout=\"9000\"/>\n"
+        "        file=\"mail.log\" timeout=\"9000\" user=\"bot\"\n"
+        "        password=\"secret\" tls=\"starttls\"/>\n"
         "</config>\n";
     APX_CHECK(config.loadString(doc, error));
     APX_CHECK_EQ(config.templates.dir, std::string("views2"));
@@ -375,4 +376,8 @@ APX_TEST(config_extended_api_sections) {
     APX_CHECK_EQ(config.mail.from, std::string("bot@example.com"));
     APX_CHECK_EQ(config.mail.file, std::string("mail.log"));
     APX_CHECK_EQ(config.mail.timeout, 9000);
+    APX_CHECK_EQ(config.mail.user, std::string("bot"));
+    APX_CHECK_EQ(config.mail.password, std::string("secret"));
+    APX_CHECK(config.mail.hasPasswordText);
+    APX_CHECK_EQ(config.mail.tls, std::string("starttls"));
 }

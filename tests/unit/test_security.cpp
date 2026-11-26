@@ -1,15 +1,22 @@
 #include "test_framework.h"
 
+#include <chrono>
 #include <cstdlib>
 #include <sstream>
 #include <string>
+#include <thread>
 #include <vector>
 
 #include "common/ApiNames.h"
+#include "common/Cache.h"
+#include "common/Cron.h"
 #include "common/Diagnostics.h"
 #include "common/Fs.h"
+#include "common/Mail.h"
 #include "common/Proc.h"
+#include "common/SessionStore.h"
 #include "common/Source.h"
+#include "common/Validation.h"
 #include "config/Config.h"
 #include "interp/ImportResolver.h"
 #include "interp/Interpreter.h"
@@ -616,4 +623,79 @@ APX_TEST(security_cron_every_accepts_duration_and_milliseconds) {
     APX_CHECK_EQ(runVm(code, vmDiag, config), std::string("truetrue"));
     APX_CHECK_EQ(treeDiag.count(), static_cast<std::size_t>(0));
     APX_CHECK_EQ(vmDiag.count(), static_cast<std::size_t>(0));
+}
+
+APX_TEST(security_validation_rejects_negative_and_malformed_limits) {
+    using namespace apex3::validation;
+    // A negative bound must never be cast to a huge size_t and accept everything.
+    APX_CHECK(!applyRule("abc", "min:-1"));
+    APX_CHECK(!applyRule("abc", "max:-1"));
+    APX_CHECK(!applyRule("abc", "min:oops"));
+    APX_CHECK(applyRule("abc", "min:3"));
+    APX_CHECK(!applyRule("abcd", "max:3"));
+}
+
+APX_TEST(security_cron_every_rejects_intervals_over_one_day) {
+    using namespace apex3::cronutil;
+    long long ms = 0;
+    APX_CHECK(parseIntervalMs("86400000", ms));
+    APX_CHECK_EQ(ms, 86400000LL);
+    APX_CHECK(parseIntervalMs("24h", ms));
+    APX_CHECK_EQ(ms, 86400000LL);
+    APX_CHECK(!parseIntervalMs("25h", ms));
+    APX_CHECK(!parseIntervalMs("86400001ms", ms));
+    APX_CHECK(!parseIntervalMs("1d", ms));
+}
+
+APX_TEST(security_mail_rejects_header_crlf_injection) {
+    const std::string spool = "apex3_mail_injection.log";
+    fs::removeFile(spool);
+    Config config = Config::defaults();
+    config.mail.host.clear();
+    config.mail.file = spool;
+
+    mail::Message message;
+    message.to = "alice@example.com";
+    message.subject = "Hi\r\nBcc: victim@example.com";
+    message.body = "body";
+    mail::Result result = mail::sendMessage(config.mail, message);
+    APX_CHECK(!result.ok);
+    APX_CHECK(result.error.find("control character") != std::string::npos);
+
+    std::string text;
+    APX_CHECK(!fs::readFileBytes(spool, text));
+    fs::removeFile(spool);
+}
+
+APX_TEST(security_session_store_expires_and_caps_entries) {
+    sessionstore::Store store(1, 2);
+    store.set("a", "key", "1");
+    store.set("b", "key", "2");
+    store.set("c", "key", "3"); // hard cap evicts the oldest id
+    APX_CHECK_EQ(store.size(), static_cast<std::size_t>(2));
+    std::string value;
+    APX_CHECK(!store.get("a", "key", value));
+    APX_CHECK(store.get("c", "key", value));
+    APX_CHECK_EQ(value, std::string("3"));
+
+    std::this_thread::sleep_for(std::chrono::milliseconds(1100));
+    APX_CHECK_EQ(store.size(), static_cast<std::size_t>(0));
+    APX_CHECK(!store.get("c", "key", value));
+}
+
+APX_TEST(security_cache_snapshot_short_ttl_does_not_become_forever) {
+    const std::string file = "apex3_cache_short_ttl.json";
+    fs::removeFile(file);
+    scriptcache::Cache cache;
+    cache.set("x", "1", 1);
+    APX_CHECK(cache.save(file));
+    cache.clear();
+    APX_CHECK(cache.load(file));
+    const int ttl = cache.ttl("x");
+    APX_CHECK(ttl > 0);
+    APX_CHECK(ttl <= 1);
+    std::string value;
+    APX_CHECK(cache.get("x", value));
+    APX_CHECK_EQ(value, std::string("1"));
+    fs::removeFile(file);
 }
