@@ -14,6 +14,7 @@
 #include <windows.h>
 #else
 #include <errno.h>
+#include <fcntl.h>
 #include <poll.h>
 #include <signal.h>
 #include <sys/types.h>
@@ -435,79 +436,165 @@ Result run(const std::vector<std::string>& argv, const Options& options,
         grouped = ::setpgid(child, child) == 0 || errno == EACCES ||
                   errno == ESRCH;
     }
+    bool childDone = false;
     auto killChild = [&]() {
+        if (childDone) return; // never signal a reaped (possibly reused) pid
         if (grouped) kill(-child, SIGKILL);
         else kill(child, SIGKILL);
     };
+    auto setNonBlocking = [](int fd) {
+        int flags = fcntl(fd, F_GETFL, 0);
+        if (flags >= 0) fcntl(fd, F_SETFL, flags | O_NONBLOCK);
+    };
+    // Input must not be written in one blocking burst: a child that writes a
+    // lot of output can fill its stdout pipe while the parent is still in
+    // write(), which deadlocks until the timeout expires.
+    setNonBlocking(outPipe[0]);
+    setNonBlocking(errPipe[0]);
     const std::chrono::steady_clock::time_point startedAt =
         std::chrono::steady_clock::now();
+    const std::chrono::steady_clock::time_point deadline =
+        startedAt + std::chrono::milliseconds(options.timeoutMs >= 0
+                                                  ? options.timeoutMs : 0);
+    auto remainingMs = [&]() -> int {
+        if (options.timeoutMs < 0) return -1;
+        const long long left =
+            std::chrono::duration_cast<std::chrono::milliseconds>(
+                deadline - std::chrono::steady_clock::now()).count();
+        return left > 0 ? static_cast<int>(left) : 0;
+    };
     result.started = true;
-    if (!options.input.empty()) {
-        std::size_t written = 0;
-        while (written < options.input.size()) {
-            ssize_t n = write(inPipe[1], options.input.data() + written,
-                              options.input.size() - written);
-            if (n <= 0) break;
-            written += static_cast<std::size_t>(n);
-        }
+    std::size_t written = 0;
+    int inputFd = inPipe[1];
+    if (options.input.empty()) {
+        close(inputFd);
+        inputFd = -1;
+    } else {
+        setNonBlocking(inputFd);
     }
-    close(inPipe[1]);
 
     int fds[2] = { outPipe[0], errPipe[0] };
-    int remaining = options.timeoutMs;
+    std::chrono::steady_clock::time_point drainUntil =
+        std::chrono::steady_clock::time_point::max();
     for (;;) {
         if (options.cancel && options.cancel->load()) {
-            int status = 0;
             killChild();
-            waitpid(child, &status, 0);
+            if (!childDone) {
+                int status = 0;
+                waitpid(child, &status, 0);
+            }
             result.timedOut = true;
             result.code = 137;
             break;
         }
-        pollfd descriptors[2];
-        for (int i = 0; i < 2; ++i) {
-            descriptors[i].fd = fds[i];
-            descriptors[i].events = POLLIN;
-            descriptors[i].revents = 0;
+
+        pollfd descriptors[3];
+        int outIndex = -1, errIndex = -1, inputIndex = -1;
+        int count = 0;
+        if (fds[0] != -1) {
+            outIndex = count;
+            descriptors[count].fd = fds[0];
+            descriptors[count].events = POLLIN;
+            descriptors[count].revents = 0;
+            ++count;
         }
-        int ready = poll(descriptors, 2, remaining < 0 ? -1 : 10);
+        if (fds[1] != -1) {
+            errIndex = count;
+            descriptors[count].fd = fds[1];
+            descriptors[count].events = POLLIN;
+            descriptors[count].revents = 0;
+            ++count;
+        }
+        if (inputFd != -1) {
+            inputIndex = count;
+            descriptors[count].fd = inputFd;
+            descriptors[count].events = POLLOUT;
+            descriptors[count].revents = 0;
+            ++count;
+        }
+        if (count == 0) break;
+        int waitMs = remainingMs();
+        if (waitMs > 10) waitMs = 10;
+        int ready = poll(descriptors, static_cast<nfds_t>(count), waitMs);
         if (ready > 0) {
             for (int i = 0; i < 2; ++i) {
-                if (!(descriptors[i].revents & POLLIN)) continue;
-                char buffer[4096];
-                ssize_t n = read(fds[i], buffer, sizeof(buffer));
-                if (n > 0) {
-                    appendCapped(i == 0 ? result.out : result.err, buffer,
-                                 static_cast<std::size_t>(n), options.maxOutput);
-                } else if (n == 0) {
+                const int index = i == 0 ? outIndex : errIndex;
+                if (index < 0) continue;
+                short events = descriptors[index].revents;
+                if (!(events & (POLLIN | POLLHUP | POLLERR))) continue;
+                bool closed = false;
+                for (;;) {
+                    char buffer[4096];
+                    ssize_t n = read(fds[i], buffer, sizeof(buffer));
+                    if (n > 0) {
+                        appendCapped(i == 0 ? result.out : result.err, buffer,
+                                     static_cast<std::size_t>(n), options.maxOutput);
+                        continue;
+                    }
+                    if (n == 0) closed = true;
+                    else if (errno != EAGAIN && errno != EWOULDBLOCK && errno != EINTR)
+                        closed = true;
+                    break;
+                }
+                if (closed) {
                     close(fds[i]);
                     fds[i] = -1;
                 }
             }
+            if (inputIndex >= 0 && (descriptors[inputIndex].revents & POLLOUT)) {
+                std::size_t chunk = options.input.size() - written;
+                if (chunk > 4096u) chunk = 4096u;
+                ssize_t n = write(inputFd, options.input.data() + written, chunk);
+                if (n > 0) {
+                    written += static_cast<std::size_t>(n);
+                    if (written == options.input.size()) {
+                        close(inputFd);
+                        inputFd = -1;
+                    }
+                } else if (n < 0 && errno != EAGAIN && errno != EWOULDBLOCK &&
+                           errno != EINTR) {
+                    close(inputFd);
+                    inputFd = -1;
+                } else if (n == 0) {
+                    close(inputFd);
+                    inputFd = -1;
+                }
+            }
         }
+
         int status = 0;
         pid_t done = waitpid(child, &status, WNOHANG);
         if (done == child) {
+            childDone = true;
             result.code = WIFEXITED(status) ? WEXITSTATUS(status) : 128;
-            break;
+            drainUntil = std::chrono::steady_clock::now() +
+                         std::chrono::milliseconds(50);
+        } else if (done < 0 && errno == ECHILD) {
+            childDone = true;
+            drainUntil = std::chrono::steady_clock::now() +
+                         std::chrono::milliseconds(50);
         }
         if (fds[0] == -1 && fds[1] == -1) {
-            waitpid(child, &status, 0);
-            result.code = WIFEXITED(status) ? WEXITSTATUS(status) : 128;
+            if (!childDone) {
+                waitpid(child, &status, 0);
+                result.code = WIFEXITED(status) ? WEXITSTATUS(status) : 128;
+            }
             break;
         }
-        if (options.timeoutMs >= 0) {
-            remaining -= 10;
-            if (remaining <= 0) {
-                result.timedOut = true;
-                killChild();
+        if (childDone &&
+            std::chrono::steady_clock::now() >= drainUntil) break;
+        if (options.timeoutMs >= 0 && remainingMs() == 0) {
+            result.timedOut = true;
+            killChild();
+            if (!childDone) {
                 waitpid(child, &status, 0);
                 result.code = 137;
-                break;
             }
+            break;
         }
     }
     for (int i = 0; i < 2; ++i) if (fds[i] != -1) close(fds[i]);
+    if (inputFd != -1) close(inputFd);
     if (options.audit) {
         long long ms = static_cast<long long>(
             std::chrono::duration_cast<std::chrono::milliseconds>(

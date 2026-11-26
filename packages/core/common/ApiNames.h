@@ -12,7 +12,7 @@ namespace apinames {
 // side of this table. Both engines register members through it so they can
 // never drift apart.
 
-// "string.indexOf" -> "str.pos". Returns the input when nothing is mapped.
+// "string.indexOf" -> "text.pos". Returns the input when nothing is mapped.
 std::string canonicalFor(const std::string& qualifiedName);
 
 // Field part only: "string.indexOf" -> "pos". Empty when unmapped or when
@@ -38,6 +38,10 @@ struct Alias {
 
 // All aliases that originate from `legacyNamespace` (e.g. "string").
 std::vector<Alias> aliasesForNamespace(const std::string& legacyNamespace);
+
+// Unique legacy namespace prefixes that actually have field aliases. Both
+// engines use this instead of a duplicated hand-written namespace list.
+std::vector<std::string> allLegacyNamespaces();
 
 // Full legacy -> canonical table (used by `apex3 help api`).
 std::vector<std::pair<std::string, std::string> > allMappings();

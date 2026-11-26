@@ -83,6 +83,18 @@ inline bool isOneOf(const std::string& value,
 
 // Rule syntax: "required", "min:3", "max:12", "regex:^a", "oneOf:a|b",
 // "email", "int", "url", "range:1|9".
+inline bool parseNonNegativeInt(const std::string& text, std::size_t& out) {
+    if (text.empty()) return false;
+    long long value = 0;
+    for (std::size_t i = 0; i < text.size(); ++i) {
+        if (text[i] < '0' || text[i] > '9') return false;
+        value = value * 10 + (text[i] - '0');
+        if (value > 1000000000LL) return false;
+    }
+    out = static_cast<std::size_t>(value);
+    return true;
+}
+
 inline bool applyRule(const std::string& value, const std::string& rule) {
     std::size_t colon = rule.find(':');
     std::string name = colon == std::string::npos ? rule : rule.substr(0, colon);
@@ -92,8 +104,13 @@ inline bool applyRule(const std::string& value, const std::string& rule) {
     if (name == "email") return isEmail(value);
     if (name == "int") return isInt(value);
     if (name == "url") return isUrl(value);
-    if (name == "min") return value.size() >= static_cast<std::size_t>(std::atoi(arg.c_str()));
-    if (name == "max") return value.size() <= static_cast<std::size_t>(std::atoi(arg.c_str()));
+    std::size_t limit = 0;
+    if (name == "min") {
+        return parseNonNegativeInt(arg, limit) && value.size() >= limit;
+    }
+    if (name == "max") {
+        return parseNonNegativeInt(arg, limit) && value.size() <= limit;
+    }
     if (name == "regex") return matchesRegex(value, arg);
     if (name == "oneOf") {
         std::vector<std::string> choices;

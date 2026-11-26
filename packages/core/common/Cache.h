@@ -124,11 +124,7 @@ public:
         std::lock_guard<std::mutex> lock(mutex_);
         std::map<std::string, Entry>::iterator it = entries_.find(key);
         if (it == entries_.end()) return 0;
-        if (it->second.expiresAt == TimePoint::max()) return -1;
-        if (Clock::now() >= it->second.expiresAt) return 0;
-        return static_cast<int>(std::chrono::duration_cast<std::chrono::seconds>(
-                                    it->second.expiresAt - Clock::now())
-                                    .count());
+        return ttlOf(it->second);
     }
 
     // Atomic read-modify-write for live counters. A missing key starts at 0;
@@ -175,14 +171,19 @@ public:
     }
 
 private:
-    // Remaining whole seconds, -1 for no expiry (same contract as cache.ttl).
+    // Remaining seconds for ttl()/snapshots, -1 for no expiry. Round *up* so a
+    // still-live entry with less than a second left is never reported as 0:
+    // 0 means "expired" in both contracts, and loading a 0 snapshot used to
+    // turn a short-lived value into a permanent one.
     int ttlOf(const Entry& entry) const {
         if (entry.expiresAt == TimePoint::max()) return -1;
         TimePoint now = Clock::now();
         if (now >= entry.expiresAt) return 0;
-        return static_cast<int>(std::chrono::duration_cast<std::chrono::seconds>(
-                                    entry.expiresAt - now)
-                                    .count());
+        const std::chrono::milliseconds remaining =
+            std::chrono::duration_cast<std::chrono::milliseconds>(
+                entry.expiresAt - now);
+        const long long seconds = (remaining.count() + 999) / 1000;
+        return seconds > 0 ? static_cast<int>(seconds) : 1;
     }
 
     static int hexDigit(char c) {
@@ -303,10 +304,16 @@ private:
                 if (pos >= text.size() || text[pos++] != ']') return false;
                 Entry entry;
                 entry.value = value;
-                entry.expiresAt = remaining <= 0
-                                      ? TimePoint::max()
-                                      : Clock::now() +
-                                            std::chrono::seconds(remaining);
+                if (remaining < 0) {
+                    // -1 is the documented "no expiry" marker.
+                    entry.expiresAt = TimePoint::max();
+                } else if (remaining == 0) {
+                    // 0 means already expired: do not resurrect it on load.
+                    continue;
+                } else {
+                    entry.expiresAt =
+                        Clock::now() + std::chrono::seconds(remaining);
+                }
                 out[key] = entry;
                 skipJsonSpace(text, pos);
                 if (pos < text.size() && text[pos] == ',') {

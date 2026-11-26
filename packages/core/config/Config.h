@@ -172,6 +172,12 @@ struct MailSettings {
     std::string from = "apex3@localhost";
     std::string file;
     int timeout = 5000; // milliseconds
+    // SMTP AUTH is only attempted after STARTTLS. Credentials are never sent
+    // over a cleartext connection.
+    std::string user;
+    std::string password; // resolved from password / password-env / -file
+    bool hasPasswordText = false;
+    std::string tls = "starttls"; // starttls | off
 };
 
 // One named database connection (<database><connection .../>), PDO-style.

@@ -16,6 +16,8 @@ inline bool parseIntervalMs(const std::string& text, long long& out) {
     long long value = 0;
     for (std::size_t i = 0; i < end; ++i) {
         value = value * 10 + (text[i] - '0');
+        // The day cap applies to the final millisecond value, so no valid
+        // suffix can make a larger digit sequence acceptable.
         if (value > 86400000LL) return false;
     }
     std::string suffix = text.substr(end);
@@ -26,7 +28,7 @@ inline bool parseIntervalMs(const std::string& text, long long& out) {
     else if (suffix == "h") multiplier = 60 * 60 * 1000;
     else return false;
     out = value * multiplier;
-    return out > 0;
+    return out > 0 && out <= 86400000LL;
 }
 
 } // namespace cronutil

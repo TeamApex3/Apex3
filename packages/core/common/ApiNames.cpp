@@ -366,5 +366,23 @@ std::vector<Alias> aliasesForNamespace(const std::string& legacyNamespace) {
     return out;
 }
 
+std::vector<std::string> allLegacyNamespaces() {
+    std::vector<std::string> out;
+    for (int i = 0; i < kMappingCount; ++i) {
+        std::string legacy(kMappings[i].legacy);
+        std::size_t legacyDot = legacy.find('.');
+        if (legacyDot == std::string::npos) continue; // global helper
+        std::string canonical(kMappings[i].canonical);
+        if (canonical.find('.') == std::string::npos) continue;
+        std::string ns = legacy.substr(0, legacyDot);
+        bool seen = false;
+        for (std::size_t j = 0; j < out.size(); ++j) {
+            if (out[j] == ns) seen = true;
+        }
+        if (!seen) out.push_back(ns);
+    }
+    return out;
+}
+
 } // namespace apinames
 } // namespace apex3

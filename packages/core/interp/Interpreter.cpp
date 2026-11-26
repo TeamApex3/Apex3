@@ -3324,15 +3324,12 @@ void Interpreter::installDerivedApiNamespaces() {
 }
 
 void Interpreter::installCanonicalAliases() {
-    static const char* kLegacyNamespaces[] = {
-        "string", "array", "math", "json", "http", "sqlite", "fs", "crypto",
-        "response", "validation", "Apex3", "console", "sys", "os", "vm",
-        "process", "path", "net", "encoding", "security", "sessions",
-        "requests", "time"
-    };
-    for (std::size_t i = 0;
-         i < sizeof(kLegacyNamespaces) / sizeof(kLegacyNamespaces[0]); ++i) {
-        const std::string legacyNamespace = kLegacyNamespaces[i];
+    // Derived from ApiNames.cpp so adding a legacy mapping installs the alias
+    // in both engines without touching a second hard-coded namespace list.
+    const std::vector<std::string> namespaces =
+        apinames::allLegacyNamespaces();
+    for (std::size_t i = 0; i < namespaces.size(); ++i) {
+        const std::string legacyNamespace = namespaces[i];
         Value sourceValue;
         if (!globals_->get(legacyNamespace, sourceValue) ||
             sourceValue.type != Value::Type::Namespace) continue;
@@ -5278,6 +5275,7 @@ void Interpreter::installRequestGlobals() {
     instance->fields["method"] = Value::makeString(request_.method);
     instance->fields["path"] = Value::makeString(request_.path);
     instance->fields["query"] = Value::makeString(request_.query);
+    instance->fields["body"] = Value::makeString(request_.body);
 
     std::shared_ptr<std::vector<Value> > headers =
         std::make_shared<std::vector<Value> >();

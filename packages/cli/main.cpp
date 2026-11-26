@@ -42,6 +42,74 @@ bool readFile(const std::string& path, std::string& out, std::string& error) {
     return true;
 }
 
+// Naming hints must only come from real code. Literal HTML, string contents
+// and comments often quote a legacy spelling on purpose (docs, examples),
+// which used to produce false `apex3 lint` warnings.
+std::string stripStringsAndComments(const std::string& source) {
+    std::string out = source;
+    for (std::size_t i = 0; i < out.size(); ++i) {
+        char c = out[i];
+        if (c == '"' || c == '\'') {
+            const char quote = c;
+            out[i] = ' ';
+            ++i;
+            while (i < out.size()) {
+                if (out[i] == '\\' && i + 1 < out.size()) {
+                    if (out[i + 1] != '\n' && out[i + 1] != '\r') out[i] = ' ';
+                    ++i;
+                    out[i] = ' ';
+                } else if (out[i] == quote) {
+                    out[i] = ' ';
+                    break;
+                } else {
+                    if (out[i] != '\n' && out[i] != '\r') out[i] = ' ';
+                }
+                ++i;
+            }
+            continue;
+        }
+        if (c == '/' && i + 1 < out.size() && out[i + 1] == '/') {
+            out[i] = out[i + 1] = ' ';
+            i += 2;
+            while (i < out.size() && out[i] != '\n' && out[i] != '\r') out[i++] = ' ';
+            continue;
+        }
+        if (c == '/' && i + 1 < out.size() && out[i + 1] == '*') {
+            out[i] = out[i + 1] = ' ';
+            i += 2;
+            while (i + 1 < out.size() &&
+                   !(out[i] == '*' && out[i + 1] == '/')) {
+                if (out[i] != '\n' && out[i] != '\r') out[i] = ' ';
+                ++i;
+            }
+            if (i + 1 < out.size()) {
+                out[i] = out[i + 1] = ' ';
+                ++i;
+            }
+        }
+    }
+    return out;
+}
+
+bool isIdentifierChar(char c) {
+    return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
+           (c >= '0' && c <= '9') || c == '_';
+}
+
+bool containsIdentifier(const std::string& code, const std::string& name) {
+    std::size_t from = 0;
+    for (;;) {
+        std::size_t pos = code.find(name, from);
+        if (pos == std::string::npos) return false;
+        const bool before = pos > 0 && isIdentifierChar(code[pos - 1]);
+        const std::size_t end = pos + name.size();
+        const bool after = end < code.size() && (isIdentifierChar(code[end]) ||
+                                                 code[end] == '.');
+        if (!before && !after) return true;
+        from = pos + 1;
+    }
+}
+
 void printUsage(std::ostream& out) {
     out << "Apex3 " << APEX3_VERSION_STRING << " - web + server-side language runtime\n\n";
     out << "Usage: apex3 <command> [options]\n\n";
@@ -473,11 +541,20 @@ int cmdLint(const Config& config, const std::string& file) {
     std::vector<TemplateSegment> segments = scanner.scan();
 
     // Naming hints: legacy names keep working, but point to the memorable
-    // canonical `konu.eylem` address.
+    // canonical `konu.eylem` address. Only server-side code counts, and
+    // string/comment text is ignored so documentation pages stay quiet.
+    std::string code;
+    for (std::size_t i = 0; i < segments.size(); ++i) {
+        if (segments[i].kind == SegmentKind::Text) continue;
+        code += segments[i].content;
+        code += '\n';
+    }
+    code = stripStringsAndComments(code);
     std::vector<std::pair<std::string, std::string> > mappings =
         apinames::allMappings();
     for (std::size_t i = 0; i < mappings.size(); ++i) {
-        if (text.find(mappings[i].first) != std::string::npos) {
+        if (mappings[i].first == mappings[i].second) continue; // self-map
+        if (containsIdentifier(code, mappings[i].first)) {
             std::cout << "apex3: hint: use " << mappings[i].second
                       << " instead of " << mappings[i].first << "\n";
         }

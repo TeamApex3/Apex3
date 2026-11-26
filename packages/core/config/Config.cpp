@@ -143,6 +143,16 @@ bool Config::loadString(const std::string& text, std::string& error) {
         if (node->hasAttr("from")) mail.from = node->attr("from");
         if (node->hasAttr("file")) mail.file = fs::expandEnv(node->attr("file"));
         if (node->hasAttr("timeout")) mail.timeout = parseInt(node->attr("timeout"), mail.timeout);
+        if (node->hasAttr("user")) mail.user = node->attr("user");
+        if (node->hasAttr("password-env")) {
+            mail.password = fs::getEnv(node->attr("password-env"));
+        } else if (node->hasAttr("password-file")) {
+            mail.password = readSecretFile(fs::expandEnv(node->attr("password-file")));
+        } else if (node->hasAttr("password")) {
+            mail.password = node->attr("password");
+            mail.hasPasswordText = true;
+        }
+        if (node->hasAttr("tls")) mail.tls = node->attr("tls");
     }
 
     if (const XmlNode* exts = root.child("extensions")) {

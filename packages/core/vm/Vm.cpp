@@ -621,6 +621,7 @@ void Vm::installRequestGlobals() {
     instance->fields["method"] = VmValue::makeObj(newString(request_.method));
     instance->fields["path"] = VmValue::makeObj(newString(request_.path));
     instance->fields["query"] = VmValue::makeObj(newString(request_.query));
+    instance->fields["body"] = VmValue::makeObj(newString(request_.body));
 
     ArrayObj* headers = alloc<ArrayObj>();
     instance->fields["headers"] = VmValue::makeObj(headers);
