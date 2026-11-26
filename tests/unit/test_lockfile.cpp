@@ -1,6 +1,6 @@
 #include "test_framework.h"
 
-#include "packages/Lockfile.h"
+#include "Lockfile.h"
 
 using namespace apex3;
 

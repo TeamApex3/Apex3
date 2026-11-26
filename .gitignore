@@ -1,9 +1,12 @@
 # Build output
 /build/
 build/
+build32/
+build32b/
 build64/
 build-linux/
 buildmsys/
+build-posix/
 /dist/
 *.o
 *.obj

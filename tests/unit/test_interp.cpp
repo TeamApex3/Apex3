@@ -46,43 +46,43 @@ std::string renderTemplate(const std::string& text, Diagnostics& diagnostics) {
 
 APX_TEST(interp_arithmetic_precedence) {
     Diagnostics diagnostics;
-    APX_CHECK_EQ(runCode("Write(1 + 2 * 3);", diagnostics), std::string("7"));
+    APX_CHECK_EQ(runCode("io.write(1 + 2 * 3);", diagnostics), std::string("7"));
     APX_CHECK_EQ(diagnostics.count(), static_cast<std::size_t>(0));
 }
 
 APX_TEST(interp_string_concat) {
     Diagnostics diagnostics;
-    APX_CHECK_EQ(runCode("Write(\"n=\" + 5);", diagnostics), std::string("n=5"));
+    APX_CHECK_EQ(runCode("io.write(\"n=\" + 5);", diagnostics), std::string("n=5"));
 }
 
 APX_TEST(interp_float_division) {
     Diagnostics diagnostics;
-    APX_CHECK_EQ(runCode("Write(1 / 2);", diagnostics), std::string("0.5"));
-    APX_CHECK_EQ(runCode("Write(6 / 3);", diagnostics), std::string("2"));
+    APX_CHECK_EQ(runCode("io.write(1 / 2);", diagnostics), std::string("0.5"));
+    APX_CHECK_EQ(runCode("io.write(6 / 3);", diagnostics), std::string("2"));
 }
 
 APX_TEST(interp_if_else) {
     Diagnostics diagnostics;
     std::string code =
-        "let x = 10; if (x > 5) { Write(\"big\"); } else { Write(\"small\"); }";
+        "let x = 10; if (x > 5) { io.write(\"big\"); } else { io.write(\"small\"); }";
     APX_CHECK_EQ(runCode(code, diagnostics), std::string("big"));
 }
 
 APX_TEST(interp_while_loop) {
     Diagnostics diagnostics;
-    std::string code = "let i = 0; while (i < 3) { Write(i); i = i + 1; }";
+    std::string code = "let i = 0; while (i < 3) { io.write(i); i = i + 1; }";
     APX_CHECK_EQ(runCode(code, diagnostics), std::string("012"));
 }
 
 APX_TEST(interp_for_loop) {
     Diagnostics diagnostics;
-    std::string code = "for (let i = 0; i < 3; i = i + 1) { Write(i); }";
+    std::string code = "for (let i = 0; i < 3; i = i + 1) { io.write(i); }";
     APX_CHECK_EQ(runCode(code, diagnostics), std::string("012"));
 }
 
 APX_TEST(interp_function_and_return) {
     Diagnostics diagnostics;
-    std::string code = "fn add(a, b) { return a + b; } Write(add(2, 3));";
+    std::string code = "fn add(a, b) { return a + b; } io.write(add(2, 3));";
     APX_CHECK_EQ(runCode(code, diagnostics), std::string("5"));
 }
 
@@ -90,7 +90,7 @@ APX_TEST(interp_recursion) {
     Diagnostics diagnostics;
     std::string code =
         "fn fib(n) { if (n < 2) { return n; } return fib(n - 1) + fib(n - 2); } "
-        "Write(fib(7));";
+        "io.write(fib(7));";
     APX_CHECK_EQ(runCode(code, diagnostics), std::string("13"));
 }
 
@@ -99,7 +99,7 @@ APX_TEST(interp_class_method) {
     std::string code =
         "class User { fn __construct(name) { this.name = name; } "
         "fn greet() { return \"Merhaba \" + this.name; } } "
-        "let u = new User(\"Ali\"); Write(u.greet());";
+        "let u = new User(\"Ali\"); io.write(u.greet());";
     APX_CHECK_EQ(runCode(code, diagnostics), std::string("Merhaba Ali"));
 }
 
@@ -107,34 +107,34 @@ APX_TEST(interp_inheritance) {
     Diagnostics diagnostics;
     std::string code =
         "class Animal { fn kind() { return \"animal\"; } } "
-        "class Dog extends Animal { } Write(new Dog().kind());";
+        "class Dog extends Animal { } io.write(new Dog().kind());";
     APX_CHECK_EQ(runCode(code, diagnostics), std::string("animal"));
 }
 
 APX_TEST(interp_array_index_and_assign) {
     Diagnostics diagnostics;
-    APX_CHECK_EQ(runCode("let a = [10, 20, 30]; Write(a[1]);", diagnostics),
+    APX_CHECK_EQ(runCode("let a = [10, 20, 30]; io.write(a[1]);", diagnostics),
                  std::string("20"));
-    APX_CHECK_EQ(runCode("let a = [1, 2]; a[0] = 9; Write(a[0]);", diagnostics),
+    APX_CHECK_EQ(runCode("let a = [1, 2]; a[0] = 9; io.write(a[0]);", diagnostics),
                  std::string("9"));
 }
 
 APX_TEST(interp_undefined_variable_reports_error) {
     Diagnostics diagnostics;
-    std::string output = runCode("Write(missing);", diagnostics);
+    std::string output = runCode("io.write(missing);", diagnostics);
     APX_CHECK(diagnostics.hasErrors());
     APX_CHECK_EQ(output, std::string(""));
 }
 
 APX_TEST(interp_division_by_zero_reports_error) {
     Diagnostics diagnostics;
-    runCode("Write(1 / 0);", diagnostics);
+    runCode("io.write(1 / 0);", diagnostics);
     APX_CHECK(diagnostics.hasErrors());
 }
 
 APX_TEST(interp_continues_after_runtime_error) {
     Diagnostics diagnostics;
-    std::string output = runCode("Write(missing); Write(\"ok\");", diagnostics);
+    std::string output = runCode("io.write(missing); io.write(\"ok\");", diagnostics);
     APX_CHECK(diagnostics.hasErrors());
     APX_CHECK_EQ(output, std::string("ok"));
 }
@@ -147,7 +147,7 @@ APX_TEST(renderer_text_and_echo) {
 
 APX_TEST(renderer_write_and_text_are_interleaved) {
     Diagnostics diagnostics;
-    APX_CHECK_EQ(renderTemplate("a<apex3>Write(\"b\");</apex3>c", diagnostics),
+    APX_CHECK_EQ(renderTemplate("a<apex3>io.write(\"b\");</apex3>c", diagnostics),
                  std::string("abc"));
 }
 
@@ -178,7 +178,7 @@ APX_TEST(interp_closure_captures_enclosing_env) {
     Diagnostics diagnostics;
     std::string code =
         "fn makeN() { let n = 7; fn get() { return n; } return get; } "
-        "Write(makeN()());";
+        "io.write(makeN()());";
     APX_CHECK_EQ(runCode(code, diagnostics), std::string("7"));
 }
 
@@ -194,7 +194,7 @@ APX_TEST(interp_import_defines_function) {
         msg = "module not found: '" + path + "'";
         return false;
     };
-    std::string code = "import \"greeter.apx3\"; Write(greet(\"Ali\"));";
+    std::string code = "import \"greeter.apx3\"; io.write(greet(\"Ali\"));";
     APX_CHECK_EQ(runCode(code, diagnostics, resolver),
                  std::string("Merhaba Ali"));
     APX_CHECK_EQ(diagnostics.count(), static_cast<std::size_t>(0));
@@ -214,7 +214,7 @@ APX_TEST(interp_import_defines_class) {
         msg = "module not found: '" + path + "'";
         return false;
     };
-    std::string code = "import \"user\"; Write(new User(\"Ali\").get());";
+    std::string code = "import \"user\"; io.write(new User(\"Ali\").get());";
     APX_CHECK_EQ(runCode(code, diagnostics, resolver), std::string("Ali"));
 }
 
@@ -222,7 +222,7 @@ APX_TEST(interp_import_runs_once) {
     Diagnostics diagnostics;
     ImportResolver resolver = [](const std::string& path, std::string& content,
                                  std::string& resolved, std::string&) -> bool {
-        content = "<apex3>Write(\"!\");</apex3>";
+        content = "<apex3>io.write(\"!\");</apex3>";
         resolved = "test:" + path;
         return true;
     };
@@ -238,7 +238,7 @@ APX_TEST(interp_import_missing_module_reports_error_but_continues) {
         msg = "module not found: 'nope'";
         return false;
     };
-    std::string code = "import \"nope\"; Write(\"ok\");";
+    std::string code = "import \"nope\"; io.write(\"ok\");";
     APX_CHECK_EQ(runCode(code, diagnostics, resolver), std::string("ok"));
     APX_CHECK(diagnostics.hasErrors());
 }
@@ -281,7 +281,7 @@ APX_TEST(interp_session_cookie_is_signed_when_secret_configured) {
     config.session.secret = "top-secret";
 
     std::string cookie = renderSessionCookie(
-        "<apex3 > setSession(\"user\", \"ali\"); </apex3>", config, diagnostics);
+        "<apex3 > sessions.set(\"user\", \"ali\"); </apex3>", config, diagnostics);
     APX_CHECK_EQ(diagnostics.count(), static_cast<std::size_t>(0));
     APX_CHECK(!cookie.empty());
     APX_CHECK(cookie.find("HttpOnly") != std::string::npos);
@@ -309,7 +309,7 @@ APX_TEST(interp_session_cookie_unsigned_without_secret) {
     APX_CHECK(config.sessionSecret().empty());
 
     std::string cookie = renderSessionCookie(
-        "<apex3 > setSession(\"k\", \"v\"); </apex3>", config, diagnostics);
+        "<apex3 > sessions.set(\"k\", \"v\"); </apex3>", config, diagnostics);
     APX_CHECK(!cookie.empty());
     std::string value = cookieValue(cookie);
     APX_CHECK_EQ(value, std::string("k=v")); // legacy format, no signature
@@ -322,7 +322,7 @@ APX_TEST(interp_session_cookie_payload_is_header_safe) {
 
     // ';' / '=' / CR / LF inside a value used to split or smuggle headers.
     std::string cookie = renderSessionCookie(
-        "<apex3 > setSession(\"note\", \"a; b=c\\r\\nSet-Cookie: x=1\");"
+        "<apex3 > sessions.set(\"note\", \"a; b=c\\r\\nSet-Cookie: x=1\");"
         " </apex3>",
         config, diagnostics);
     APX_CHECK_EQ(diagnostics.count(), static_cast<std::size_t>(0));

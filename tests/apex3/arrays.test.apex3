@@ -1,0 +1,17 @@
+<!DOCTYPE html>
+<apex3>
+// `apex3 test` smoke test: functional array helpers in both engines.
+let a = [1, 2, 3, 4];
+fn twice(x) { return x * 2; }
+fn add(acc, x) { return acc + x; }
+fn big(x) { return x > 2; }
+
+test.eq(conv.len(arr.map(a, twice)), 4);
+test.eq(arr.map(a, twice)[3], 8);
+test.eq(arr.reduce(a, add), 10);
+test.eq(arr.reduce(a, add, 10), 20);
+test.eq(arr.find(a, big), 3);
+test.ok(arr.some(a, big));
+test.no(arr.every(a, big));
+io.write("PASS arrays");
+</apex3>

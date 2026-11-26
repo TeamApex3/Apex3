@@ -1,5 +1,5 @@
-<h1>Bozuk sablon</h1>
+<h1>Broken template</h1>
 <apex3>
     let x = 1;
-    Write(x);
-<!-- kapanis etiketi eksik; canli runtime bunu raporlar ama ayakta kalir -->
+    io.write(x);
+<!-- missing close tag; live runtime reports it but stays alive -->

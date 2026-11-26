@@ -1,13 +1,13 @@
-; Apex3 Inno Setup kurulumu.
-; Derlemek icin (Inno Setup 6 kurulu olmali):
-;   iscc /DMyAppVersion=0.1.0 /DStageDir=..\dist\Apex3-0.1.0-win32 installer\apex3.iss
-; build-installer.ps1 bunu otomatik yapar.
+; Apex3 Inno Setup installer.
+; To build (Inno Setup 6 must be installed):
+;   iscc /DMyAppVersion=0.1.0 /DStageDir=..\dist\Apex3-0.1.0-win64 installer\apex3.iss
+; build-installer.ps1 does this automatically.
 
 #ifndef MyAppVersion
 #define MyAppVersion "0.1.0"
 #endif
 #ifndef StageDir
-#define StageDir "..\dist\Apex3-0.1.0-win32"
+#define StageDir "..\dist\Apex3-0.1.0-win64"
 #endif
 
 #define MyAppName "Apex3"
@@ -16,12 +16,12 @@
 #define MyExeName "apex3.exe"
 
 [Setup]
-AppId={{8F3C2D61-9B4E-4A7C-B5E8-2C9D41F7A0E3}
+AppId={{8F3C2D61-9B4E-4A7C-B5E8-2C9D41F7A0E3}}
 AppName={#MyAppName}
 AppVersion={#MyAppVersion}
 AppPublisher={#MyAppPublisher}
 AppPublisherURL={#MyAppURL}
-; Katalog ikonu (Setup penceresi, programlar listesi, kaldirma).
+; Catalog icon (Setup window, Programs list, uninstall).
 SetupIconFile=..\Apex3_logo.ico
 UninstallDisplayIcon={app}\bin\{#MyExeName}
 DefaultDirName={autopf}\{#MyAppName}
@@ -43,8 +43,8 @@ Name: "turkish"; MessagesFile: "compiler:Languages\Turkish.isl"
 Name: "english"; MessagesFile: "compiler:Default.isl"
 
 [Tasks]
-Name: "addtopath"; Description: "apex3 komutunu PATH'e ekle (tum kullan icin)"; GroupDescription: "Ek secenekler:"
-Name: "desktopicon"; Description: "Masaustu kisayolu olustur"; GroupDescription: "Ek secenekler:"; Flags: unchecked
+Name: "addtopath"; Description: "Add apex3 command to PATH (all users)"; GroupDescription: "Additional options:"
+Name: "desktopicon"; Description: "Create desktop shortcut"; GroupDescription: "Additional options:"; Flags: unchecked
 
 [Files]
 Source: "{#StageDir}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
@@ -75,7 +75,7 @@ begin
     Result := True;
     exit;
   end;
-  { yol zaten var mi? }
+  { is the path already present? }
   if Pos(';' + Uppercase(AppBin) + ';', ';' + Uppercase(OrigPath) + ';') > 0 then
     Result := False
   else

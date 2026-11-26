@@ -16,9 +16,17 @@ APX_TEST(embedded_docs_are_compiled_in) {
     APX_CHECK(language.size() > 200);
     APX_CHECK(language.find("apex3") != std::string::npos);
 
+    std::string security;
+    APX_CHECK(embedded::readDoc("security", security));
+    APX_CHECK(security.find("csrf.token()") != std::string::npos);
+    APX_CHECK(security.find("ws-token") != std::string::npos);
+
     std::string database;
     APX_CHECK(embedded::readDoc("database", database));
     APX_CHECK(database.find("db") != std::string::npos);
+    // The driver-discovery / CLI diagnostics docs must be the current ones.
+    APX_CHECK(database.find("apex3 db drivers") != std::string::npos);
+    APX_CHECK(database.find("tried ODBC drivers") != std::string::npos);
 
     // Herkese-acik baslik da dokuman gibi gomulur.
     std::string header;
@@ -29,6 +37,7 @@ APX_TEST(embedded_docs_are_compiled_in) {
     std::string byName;
     APX_CHECK(embedded::readDoc("doc_roadmap", byName));
     APX_CHECK(byName.size() > 200);
+    APX_CHECK(byName.find("system-driver hardening") != std::string::npos);
 }
 
 APX_TEST(embedded_unknown_topics_are_rejected) {
@@ -55,6 +64,29 @@ APX_TEST(embedded_examples_resolve_by_file_name) {
     std::string byPath;
     APX_CHECK(embedded::readExample("parts/greeter", byPath));
     APX_CHECK(!byPath.empty());
+
+    std::string security;
+    APX_CHECK(embedded::readExample("security", security));
+    APX_CHECK(security.find("csrf.verify") != std::string::npos);
+
+    std::string modern;
+    APX_CHECK(embedded::readExample("modern-api", modern));
+    APX_CHECK(modern.find("sessions.regenerate") != std::string::npos);
+    APX_CHECK(modern.find("req.json()") != std::string::npos);
+
+    std::string routes;
+    APX_CHECK(embedded::readExample("routes", routes));
+    APX_CHECK(routes.find("route.fallback(") != std::string::npos);
+
+    std::string procedural;
+    APX_CHECK(embedded::readExample("procedural", procedural));
+    APX_CHECK(procedural.find("typeof add5") != std::string::npos);
+
+    std::string extended;
+    APX_CHECK(embedded::readExample("extended-api", extended));
+    APX_CHECK(extended.find("rate.limit(") != std::string::npos);
+    APX_CHECK(extended.find("ws.broadcast(") != std::string::npos);
+    APX_CHECK(extended.find("cron.every(") != std::string::npos);
 
     // Bir dokuman ornek olarak istenemez.
     std::string text;

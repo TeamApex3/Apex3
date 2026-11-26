@@ -1,7 +1,7 @@
 <!DOCTYPE html>
 <html>
 <head>
-  <title>Apex3 db — adlı bağlantı + işlem</title>
+  <title>Apex3 db — named connection + transaction</title>
 </head>
 <body>
   <apex3>
@@ -13,10 +13,10 @@
                     "id INTEGER PRIMARY KEY, path TEXT, seen_at TEXT)");
 
       // A transaction: everything below is applied together or not at all.
-      // Apex3.Info("request") is "METHOD path" under serve, "" under `apex3 run`.
+      // app.info("request") is "METHOD path" under serve, "" under `apex3 run`.
       db.begin(conn);
       db.exec(conn, "INSERT INTO visit (path, seen_at) VALUES (?, ?)",
-                  [Apex3.Info("request"), now()]);
+                  [app.info("request"), clock.now()]);
       db.commit(conn);
 
       let rows = db.query(conn,
@@ -24,17 +24,17 @@
       let total = db.query(conn, "SELECT COUNT(*) FROM visit");
   </apex3>
 
-  <h1>Son ziyaretler</h1>
-  <p>Toplam: <apex3= total[1][0] ></p>
+  <h1>Recent visits</h1>
+  <p>Total: <apex3= total[1][0] ></p>
   <table border="1" cellpadding="6">
     <thead>
-      <tr><th>#</th><th>Yol</th><th>Zaman</th></tr>
+      <tr><th>#</th><th>Path</th><th>Time</th></tr>
     </thead>
     <tbody>
       <apex3>
-          for (let i = 1; i < len(rows); i = i + 1) {
-              Write("<tr><td>" + esc(rows[i][0]) + "</td><td>" +
-                    esc(rows[i][1]) + "</td><td>" + esc(rows[i][2]) +
+          for (let i = 1; i < conv.len(rows); i = i + 1) {
+              io.write("<tr><td>" + html.escape(rows[i][0]) + "</td><td>" +
+                    html.escape(rows[i][1]) + "</td><td>" + html.escape(rows[i][2]) +
                     "</td></tr>");
           }
       </apex3>
@@ -42,8 +42,8 @@
   </table>
 
   <p>
-    Bağlayıcı: <apex3= db.driver(conn) ><br>
-    Sürüm: <apex3= db.version(conn) >
+    Driver: <apex3= db.driver(conn) ><br>
+    Version: <apex3= db.version(conn) >
   </p>
 
   <apex3> db.close(conn); </apex3>

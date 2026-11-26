@@ -86,7 +86,7 @@ if [ "$NO_PATH" -eq 0 ]; then
     if [ "$SCOPE" = "machine" ]; then
         PROFILE_D="/etc/profile.d/apex3.sh"
         if [ -d /etc/profile.d ]; then
-            printf '%s\n' 'case ":$PATH:" in *":/opt/apex3/bin:"*) ;; *) PATH="$PATH:/opt/apex3/bin";; esac' \
+            printf '%s\n' "case \":\$PATH:\" in *\":$INSTALL_DIR/bin:\"*) ;; *) PATH=\"\$PATH:$INSTALL_DIR/bin\";; esac" \
                 > "$PROFILE_D"
             chmod 0644 "$PROFILE_D"
             say "PATH tanimi yazildi: $PROFILE_D"

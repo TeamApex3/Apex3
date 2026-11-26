@@ -119,7 +119,7 @@ APX_TEST(config_security_section) {
     const char* doc =
         "<config>\n"
         "  <security deny=\"*.inc,*.dat\" hidden=\"true\" hosts=\"*.example.com, api.local\"\n"
-        "           rate=\"120\" window=\"30\" ban=\"60\">\n"
+        "           rate=\"120\" window=\"30\" ban=\"60\" cors=\"https://example.com\">\n"
         "    <headers nosniff=\"false\" frame=\"DENY\" referrer=\"no-referrer\"\n"
         "             csp=\"default-src 'self'\" hsts=\"true\"/>\n"
         "    <deny patterns=\"private/*\"/>\n"
@@ -140,6 +140,7 @@ APX_TEST(config_security_section) {
     APX_CHECK_EQ(config.security.contentSecurityPolicy,
                  std::string("default-src 'self'"));
     APX_CHECK(config.security.hsts);
+    APX_CHECK_EQ(config.security.corsOrigin, std::string("https://example.com"));
 }
 
 APX_TEST(config_security_defaults) {
@@ -292,6 +293,28 @@ APX_TEST(config_database_section) {
     APX_CHECK(config.findConnection("nope") == NULL);
 }
 
+APX_TEST(config_database_pdo_style_connection) {
+    Config config = Config::defaults();
+    std::string error;
+    const char* doc =
+        "<config><database>\n"
+        "  <connection name=\"pg\" driver=\"postgres\" host=\"db.local\"\n"
+        "              dbname=\"app\" odbc-driver=\"PostgreSQL Unicode\"/>\n"
+        "  <connection name=\"ms\" driver=\"sqlsrv\" host=\"sql.local\"\n"
+        "              dbname=\"app\"/>\n"
+        "</database></config>\n";
+    APX_CHECK(config.loadString(doc, error));
+
+    const DatabaseConnection* pg = config.findConnection("pg");
+    APX_CHECK(pg != NULL);
+    APX_CHECK_EQ(pg->driver, std::string("postgres"));
+    APX_CHECK_EQ(pg->odbcDriver, std::string("PostgreSQL Unicode"));
+
+    const DatabaseConnection* ms = config.findConnection("ms");
+    APX_CHECK(ms != NULL);
+    APX_CHECK_EQ(ms->driver, std::string("sqlsrv"));
+}
+
 APX_TEST(config_database_password_sources) {
     std::string error;
 
@@ -330,4 +353,26 @@ APX_TEST(config_database_password_sources) {
         error));
     APX_CHECK_EQ(plain.database.connections[0].password, std::string("oops"));
     APX_CHECK(plain.database.connections[0].hasPasswordText);
+}
+
+APX_TEST(config_extended_api_sections) {
+    Config config = Config::defaults();
+    std::string error;
+    const char* doc =
+        "<config>\n"
+        "  <template dir=\"views2\"/>\n"
+        "  <i18n dir=\"lang\" locale=\"tr\" fallback=\"en\"/>\n"
+        "  <mail host=\"smtp.local\" port=\"2525\" from=\"bot@example.com\"\n"
+        "        file=\"mail.log\" timeout=\"9000\"/>\n"
+        "</config>\n";
+    APX_CHECK(config.loadString(doc, error));
+    APX_CHECK_EQ(config.templates.dir, std::string("views2"));
+    APX_CHECK_EQ(config.i18n.dir, std::string("lang"));
+    APX_CHECK_EQ(config.i18n.locale, std::string("tr"));
+    APX_CHECK_EQ(config.i18n.fallback, std::string("en"));
+    APX_CHECK_EQ(config.mail.host, std::string("smtp.local"));
+    APX_CHECK_EQ(config.mail.port, 2525);
+    APX_CHECK_EQ(config.mail.from, std::string("bot@example.com"));
+    APX_CHECK_EQ(config.mail.file, std::string("mail.log"));
+    APX_CHECK_EQ(config.mail.timeout, 9000);
 }

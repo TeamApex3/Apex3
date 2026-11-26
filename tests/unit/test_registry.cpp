@@ -1,6 +1,6 @@
 #include "test_framework.h"
 
-#include "packages/Registry.h"
+#include "Registry.h"
 
 using namespace apex3;
 

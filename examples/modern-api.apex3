@@ -1,0 +1,35 @@
+<!DOCTYPE html>
+<html>
+<head><title>Apex3 Modern API</title></head>
+<body>
+<apex3>
+    // Canonical `konu.eylem` names, identical in both engines.
+
+    // sessions.regenerate() rotates the signed session (fresh _sid and CSRF
+    // token). Call it right after a successful login.
+    let sid = sessions.regenerate();
+    io.write("session=" + conv.str(sid) + "<br>");
+
+    // csrf.field() renders a hidden input bound to the session token.
+    let field = csrf.field();
+    io.write("field=" + field + "<br>");
+
+    // res.json(value [, status]) sets the JSON content type and status.
+    let payload = json.read('{"ok":true,"name":"Apex3"}');
+    io.write(res.json(payload, 200) + "<br>");
+
+    // Crypto helpers (PBKDF2 for passwords, HMAC/base64 for tokens).
+    let digest = crypto.sha256("Apex3");
+    let signature = crypto.hmac("key", "message");
+    let stored = crypto.hash("s3cret");
+    io.write("sha256=" + conv.str(conv.len(digest)) + "<br>");
+    io.write("hmac=" + conv.str(conv.len(signature)) + "<br>");
+    io.write("password-ok=" + conv.str(crypto.verify("s3cret", stored)) + "<br>");
+    io.write("base64=" + enc.b64("Apex3") + "<br>");
+
+    // In server mode use req.json() to read an application/json body:
+    //   let body = req.json();
+    //   io.write(res.json(body, 201));
+</apex3>
+</body>
+</html>

@@ -1,8 +1,8 @@
 #include "test_framework.h"
 
 #include "common/Fs.h"
-#include "packages/PackageArchive.h"
-#include "packages/SelfExtract.h"
+#include "PackageArchive.h"
+#include "SelfExtract.h"
 
 #include <cstdint>
 #include <string>
@@ -84,19 +84,19 @@ APX_TEST(selfextract_rejects_plain_and_broken_files) {
     std::string exe;
     std::string zip;
 
-    // Duz bir calistirilabilir dosyada payload yoktur.
+    // A plain executable has no payload.
     std::string self;
     APX_CHECK(SelfExtract::selfPath(self));
     APX_CHECK(!SelfExtract::hasPayload(self));
     APX_CHECK(!SelfExtract::readPayload(self, exe, zip, error));
     APX_CHECK(!error.empty());
 
-    // Kuyruk uzunlugundan kisa dosya.
+    // A file shorter than the trailer length.
     std::string truncated = fs::join(base, "truncated.exe");
     APX_CHECK(fs::writeFileBytes(truncated, std::string(32, 'x')));
     APX_CHECK(!SelfExtract::hasPayload(truncated));
 
-    // Imza var, boyut dogrulamasi tutmuyor.
+    // A valid signature, but size verification fails.
     std::string fake = fs::join(base, "fake.exe");
     std::string fakeData(64, 'a');
     fakeData.append(SelfExtract::kMagic, 8);
@@ -105,9 +105,9 @@ APX_TEST(selfextract_rejects_plain_and_broken_files) {
     APX_CHECK(fs::writeFileBytes(fake, fakeData));
     APX_CHECK(!SelfExtract::hasPayload(fake));
     APX_CHECK(!SelfExtract::readPayload(fake, exe, zip, error));
-    APX_CHECK(error.find("bozuk") != std::string::npos);
+    APX_CHECK(error.find("corrupt") != std::string::npos);
 
-    // Dogru imza, ama dosya beklenenden kucuk.
+    // A valid signature, but the file is smaller than expected.
     std::string shortFile = fs::join(base, "short.exe");
     std::string shortData(32, 'b');
     shortData.append(SelfExtract::kMagic, 8);
@@ -116,7 +116,7 @@ APX_TEST(selfextract_rejects_plain_and_broken_files) {
     APX_CHECK(fs::writeFileBytes(shortFile, shortData));
     APX_CHECK(!SelfExtract::hasPayload(shortFile));
 
-    // Bozuk bir arsiv payload'i da acilmaz.
+    // A corrupt archive payload does not extract.
     std::string badZip = fs::join(base, "badzip.exe");
     std::string badZipData(16, 'c');
     badZipData.append("not-a-zip-payload", 17);

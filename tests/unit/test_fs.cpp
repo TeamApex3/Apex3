@@ -9,7 +9,7 @@ APX_TEST(fs_path_helpers) {
     APX_CHECK_EQ(fs::join("a", "b"), std::string("a\\b"));
     APX_CHECK_EQ(fs::toNativeSlashes("a/b/c"), std::string("a\\b\\c"));
 #else
-    // POSIX: yerel ayraç '/', dolayısıyla "native" beklentisi de ona göredir.
+    // POSIX: local separator '/', so "native" expectation follows that.
     APX_CHECK_EQ(fs::join("a", "b"), std::string("a/b"));
     APX_CHECK_EQ(fs::toNativeSlashes("a\\b/c"), std::string("a/b/c"));
 #endif

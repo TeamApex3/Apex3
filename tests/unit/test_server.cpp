@@ -184,11 +184,47 @@ APX_TEST(router_method_not_allowed) {
     APX_CHECK(fs::createDirectories(root));
 
     Config config = Config::defaults();
+    // DELETE/PUT/PATCH are now accepted for template pages (script routes
+    // already accepted them); TRACE remains unsupported.
     ServerResponse response =
-        routeRequest(root, config, makeRequest("DELETE", "/x"));
+        routeRequest(root, config, makeRequest("TRACE", "/x"));
 
     APX_CHECK_EQ(response.status, 405);
-    APX_CHECK_EQ(headerValue(response, "Allow"), std::string("GET, HEAD, POST"));
+    APX_CHECK_EQ(headerValue(response, "Allow"),
+                 std::string("GET, HEAD, POST, PUT, DELETE, PATCH, OPTIONS"));
+    fs::removeDirectoryRecursive(root);
+}
+
+APX_TEST(router_template_methods_and_cors_preflight) {
+    std::string root = uniqueDir("methods");
+    APX_CHECK(fs::createDirectories(root));
+    APX_CHECK(fs::writeFileBytes(fs::join(root, "index.apex3"),
+                                 "<apex3= request.method >"));
+
+    Config config = Config::defaults();
+    config.security.corsOrigin = "https://example.com";
+    const char* methods[] = { "GET", "POST", "PUT", "DELETE", "PATCH" };
+    for (std::size_t i = 0; i < sizeof(methods) / sizeof(methods[0]); ++i) {
+        ServerResponse response =
+            routeRequest(root, config, makeRequest(methods[i], "/"));
+        APX_CHECK_EQ(response.status, 200);
+        APX_CHECK_EQ(response.body, std::string(methods[i]));
+        APX_CHECK_EQ(headerValue(response, "Access-Control-Allow-Origin"),
+                     std::string("https://example.com"));
+    }
+
+    ServerResponse preflight = routeRequest(
+        root, config,
+        makeRequest("OPTIONS", "/",
+                    "Access-Control-Request-Headers: X-Api\r\n"));
+    APX_CHECK_EQ(preflight.status, 204);
+    APX_CHECK(preflight.body.empty());
+    APX_CHECK_EQ(headerValue(preflight, "Access-Control-Allow-Origin"),
+                 std::string("https://example.com"));
+    APX_CHECK(headerValue(preflight, "Access-Control-Allow-Methods").find("PUT") !=
+              std::string::npos);
+    APX_CHECK_EQ(headerValue(preflight, "Access-Control-Allow-Headers"),
+                 std::string("X-Api"));
     fs::removeDirectoryRecursive(root);
 }
 
@@ -212,7 +248,7 @@ APX_TEST(router_status_and_header_script_control) {
     APX_CHECK(fs::createDirectories(root));
     APX_CHECK(fs::writeFileBytes(
         fs::join(root, "index.apex3"),
-        "<apex3>status(201); setHeader(\"X-Token\", \"abc\");</apex3>ok"));
+        "<apex3>res.status(201); res.header(\"X-Token\", \"abc\");</apex3>ok"));
 
     Config config = Config::defaults();
     ServerResponse response = routeRequest(root, config, makeRequest("GET", "/"));
@@ -227,7 +263,7 @@ APX_TEST(router_redirect_builtin) {
     std::string root = uniqueDir("redirect");
     APX_CHECK(fs::createDirectories(root));
     APX_CHECK(fs::writeFileBytes(fs::join(root, "index.apex3"),
-                                 "<apex3>redirect(\"/login\");</apex3>"));
+                                 "<apex3>res.redirect(\"/login\");</apex3>"));
 
     Config config = Config::defaults();
     ServerResponse response = routeRequest(root, config, makeRequest("GET", "/"));
@@ -243,7 +279,7 @@ APX_TEST(router_request_globals) {
     APX_CHECK(fs::writeFileBytes(
         fs::join(root, "index.apex3"),
         "<apex3= request.method >|<apex3= request.path >|"
-        "<apex3= header(\"X-Api\") >|<apex3= query(\"q\") >|<apex3= body() >"));
+        "<apex3= req.header(\"X-Api\") >|<apex3= req.query(\"q\") >|<apex3= req.body() >"));
 
     Config config = Config::defaults();
     ServerResponse response = routeRequest(
@@ -675,7 +711,7 @@ APX_TEST(router_response_with_cookie_is_not_cached) {
     std::string dir = uniqueDir("nocookie");
     fs::createDirectories(dir);
     fs::writeFileBytes(fs::join(dir, "index.apex3"),
-                       "<apex3 > setSession(\"k\", \"v\"); </apex3>"
+                       "<apex3 > sessions.set(\"k\", \"v\"); </apex3>"
                        " <p>personal</p>");
 
     Config config = Config::defaults();
@@ -828,4 +864,83 @@ APX_TEST(server_gzip_in_finalize) {
     APX_CHECK(finalizeResponse(notModified, accepts, config).body.empty());
     APX_CHECK(headerValue(finalizeResponse(head, accepts, config),
                           "Content-Encoding").empty());
+}
+
+APX_TEST(server_script_routes_work_in_both_engines) {
+    const std::string routes =
+        "fn helloHandler() { io.write(\"hello \" + route.param(\"name\")); }\n"
+        "fn statusHandler() { res.status(201); res.header(\"X-Route\", \"yes\");"
+        " io.write(\"created\"); }\n"
+        "fn pingHandler() { io.write(\"pong\"); }\n"
+        "fn fallbackHandler() { io.write(\"fallback\"); }\n"
+        "route.get(\"/hello/<name>\", helloHandler);\n"
+        "route.get(\"/status\", statusHandler);\n"
+        "route.any(\"/ping\", pingHandler);\n"
+        "route.fallback(fallbackHandler);\n";
+    for (int engine = 0; engine < 2; ++engine) {
+        const std::string dir = uniqueDir("script_routes");
+        APX_CHECK_EQ(fs::createDirectories(dir), true);
+        APX_CHECK_EQ(fs::writeFileBytes(fs::join(dir, "routes.apex3"), routes), true);
+        Config config = Config::defaults();
+        config.vm.enabled = engine == 1;
+
+        ServerResponse hello =
+            routeRequest(dir, config, makeRequest("GET", "/hello/Apex3"));
+        APX_CHECK_EQ(hello.status, 200);
+        APX_CHECK_EQ(hello.body.find("hello Apex3") != std::string::npos, true);
+
+        ServerResponse created =
+            routeRequest(dir, config, makeRequest("GET", "/status"));
+        APX_CHECK_EQ(created.status, 201);
+        APX_CHECK_EQ(headerValue(created, "X-Route"), std::string("yes"));
+        APX_CHECK_EQ(created.body.find("created") != std::string::npos, true);
+
+        ServerResponse ping =
+            routeRequest(dir, config, makeRequest("DELETE", "/ping"));
+        APX_CHECK_EQ(ping.status, 200);
+        APX_CHECK_EQ(ping.body.find("pong") != std::string::npos, true);
+
+        ServerResponse fallback =
+            routeRequest(dir, config, makeRequest("GET", "/missing.txt"));
+        APX_CHECK_EQ(fallback.status, 200);
+        APX_CHECK_EQ(fallback.body.find("fallback") != std::string::npos, true);
+
+        fs::removeDirectoryRecursive(dir);
+    }
+}
+
+// ------------------------------------------------------- websocket script hook
+
+APX_TEST(server_websocket_script_message_hook) {
+    std::string root = uniqueDir("wshook");
+    APX_CHECK(fs::createDirectories(root));
+    APX_CHECK(fs::writeFileBytes(
+        fs::join(root, "ws.apex3"),
+        "fn onMessage(h, t) { io.write(conv.str(h) + ':' + t); }\n"
+        "ws.on('message', onMessage);\n"));
+
+    Config config = Config::defaults();
+    // Quotes and backslashes in the frame are escaped before the synthetic
+    // ws.emit(...) call is appended to the script source.
+    // Quotes/backslashes are escaped, and `${` must stay literal text instead
+    // of becoming string interpolation in the synthetic ws.emit(...) source.
+    const std::string frame = "a\"b\\c${x}";
+    const std::string expected = "7:a\"b\\c${x}";
+
+    APX_CHECK_EQ(dispatchScriptWebSocketMessage(root, config, 7, frame),
+                 expected);
+
+    Config treeConfig = Config::defaults();
+    treeConfig.vm.enabled = false;
+    APX_CHECK_EQ(dispatchScriptWebSocketMessage(root, treeConfig, 7, frame),
+                 expected);
+
+    // No ws.apex3 file means the hook is completely inert.
+    std::string emptyRoot = uniqueDir("wsempty");
+    APX_CHECK(fs::createDirectories(emptyRoot));
+    APX_CHECK_EQ(dispatchScriptWebSocketMessage(emptyRoot, config, 7, frame),
+                 std::string());
+
+    fs::removeDirectoryRecursive(root);
+    fs::removeDirectoryRecursive(emptyRoot);
 }

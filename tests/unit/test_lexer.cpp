@@ -109,6 +109,23 @@ APX_TEST(lexer_keywords_and_identifiers) {
     APX_CHECK(tokens[3].isKeyword("false"));
     APX_CHECK(tokens[4].isKeyword("nil"));
     APX_CHECK(tokens[5].isKeyword("this"));
+
+    std::vector<Token> flow = lex("for let of switch case default break continue",
+                                  diagnostics);
+    APX_CHECK(flow[0].isKeyword("for"));
+    APX_CHECK(flow[1].isKeyword("let"));
+    APX_CHECK(flow[2].isKeyword("of"));
+    APX_CHECK(flow[3].isKeyword("switch"));
+    APX_CHECK(flow[4].isKeyword("case"));
+    APX_CHECK(flow[5].isKeyword("default"));
+    APX_CHECK(flow[6].isKeyword("break"));
+    APX_CHECK(flow[7].isKeyword("continue"));
+
+    std::vector<Token> cleanup = lex("defer finally try catch", diagnostics);
+    APX_CHECK(cleanup[0].isKeyword("defer"));
+    APX_CHECK(cleanup[1].isKeyword("finally"));
+    APX_CHECK(cleanup[2].isKeyword("try"));
+    APX_CHECK(cleanup[3].isKeyword("catch"));
 }
 
 APX_TEST(lexer_operators) {

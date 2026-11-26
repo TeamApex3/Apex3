@@ -1,6 +1,6 @@
-# Apex3 kurulum betigi (PowerShell 5.1 uyumlu).
-# Kullanim:  powershell -ExecutionPolicy Bypass -File install.ps1
-#            [-InstallDir yol] [-Scope User|Machine] [-NoPath] [-Quiet]
+# Apex3 install script (PowerShell 5.1 compatible).
+# Usage:  powershell -ExecutionPolicy Bypass -File install.ps1
+#         [-InstallDir path] [-Scope User|Machine] [-NoPath] [-Quiet]
 param(
     [string]$InstallDir = "",
     [ValidateSet("User", "Machine")]
@@ -21,7 +21,7 @@ if ($Scope -eq "Machine") {
     $identity = [Security.Principal.WindowsIdentity]::GetCurrent()
     $principal = New-Object Security.Principal.WindowsPrincipal($identity)
     if (-not $principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) {
-        Write-Host "apex3-setup: Machine kapsami yonetici yetkisi ister; PowerShell'i yonetici olarak acin veya -Scope User kullanin." -ForegroundColor Red
+        Write-Host "apex3-setup: Machine scope requires administrator rights; run PowerShell as administrator or use -Scope User." -ForegroundColor Red
         exit 1
     }
 }
@@ -40,25 +40,22 @@ if (Test-Path $VersionFile) {
     $Version = (Get-Content $VersionFile -Raw).Trim()
 }
 
-foreach ($required in @("bin\apex3.exe", "uninstall.ps1")) {
+foreach ($required in @("bin\apex3.exe", "bin\apackage.exe", "uninstall.ps1")) {
     if (-not (Test-Path (Join-Path $SourceRoot $required))) {
-        Write-Host "apex3-setup: eksik dosya '$required'; ariv bozuk gorunuyor." -ForegroundColor Red
-        if ($required -eq "bin\apex3.exe") {
-            # Elle acilmis tek dosyalik kurulumda bin\apex3.exe yoksa, ayni
-            # klasordeki kurulum dosyasi gosterilir: o dosya paketin tamamini
-            # tasir ve kendini kendisi kurar.
+        Write-Host "apex3-setup: missing file '$required'; archive appears corrupted." -ForegroundColor Red
+        if ($required -eq "bin\apex3.exe" -or $required -eq "bin\apackage.exe") {
             $sibling = Get-ChildItem -Path (Split-Path -Parent $SourceRoot) `
                 -Filter "Apex3-Setup-*.exe" -File -ErrorAction SilentlyContinue
             if ($sibling) {
-                Write-Host "apex3-setup: '$($sibling[0].Name)' dosyasini calistirin; kendini kendisi kurar." -ForegroundColor Yellow
+                Write-Host "apex3-setup: run '$($sibling[0].Name)'; it self-installs." -ForegroundColor Yellow
             } else {
-                Write-Host "apex3-setup: Apex3-Setup-*.exe dosyasini calistirin ya da ZIP paketini kullanin." -ForegroundColor Yellow
+                Write-Host "apex3-setup: run Apex3-Setup-*.exe or use the ZIP package." -ForegroundColor Yellow
             }
         }
         exit 1
     }
 }
-# The binary has to run straight out of the package. This catches a truncated
+# The binaries must run straight out of the package. This catches a truncated
 # archive and a missing MinGW runtime DLL in one shot (with APEX3_STATIC_EXE=ON
 # the exe is self-contained and no runtime DLLs ship at all).
 $ProbeOk = $false
@@ -69,13 +66,23 @@ try {
     $ProbeOk = $false
 }
 if (-not $ProbeOk) {
-    Write-Host "apex3-setup: 'bin\apex3.exe version' calisamadi; ariv bozuk gorunuyor." -ForegroundColor Red
+    Write-Host "apex3-setup: 'bin\apex3.exe version' failed; archive appears corrupted." -ForegroundColor Red
+    exit 1
+}
+try {
+    $Probe = (& (Join-Path $SourceRoot "bin\apackage.exe") 2>&1 | Out-String)
+    $ProbeOk = -not [string]::IsNullOrWhiteSpace($Probe)
+} catch {
+    $ProbeOk = $false
+}
+if (-not $ProbeOk) {
+    Write-Host "apex3-setup: 'bin\apackage.exe' produced no output; archive appears corrupted." -ForegroundColor Red
     exit 1
 }
 
-Write-Info "Apex3 $Version kuruluyor"
-Write-Info "  Hedef : $InstallDir"
-Write-Info "  Kapsam: $Scope"
+Write-Info "Installing Apex3 $Version"
+Write-Info "  Target : $InstallDir"
+Write-Info "  Scope  : $Scope"
 
 New-Item -ItemType Directory -Force -Path $InstallDir | Out-Null
 
@@ -91,7 +98,7 @@ if (Test-Path $readme) {
 }
 $icon = Join-Path $SourceRoot "Apex3_logo.ico"
 if (Test-Path $icon) {
-    # Kisayollarin simgesi; paketin bir parcasi olarak gelir.
+    # Shortcut icon; part of the package.
     Copy-Item -Force -Path $icon -Destination $InstallDir
 }
 Copy-Item -Force -Path (Join-Path $SourceRoot "uninstall.ps1") -Destination $InstallDir
@@ -122,7 +129,7 @@ if ($NeedsPath -and -not $NoPath) {
         $NewPath = $BinDir
     }
     [Environment]::SetEnvironmentVariable("Path", $NewPath, $Scope)
-    Write-Info "  PATH : $BinDir eklendi ($Scope)"
+    Write-Info "  PATH : $BinDir added ($Scope)"
 }
 
 $StartMenuRoot = if ($Scope -eq "Machine") {
@@ -136,11 +143,10 @@ New-Item -ItemType Directory -Force -Path $ShortcutDir | Out-Null
 $shell = New-Object -ComObject WScript.Shell
 $AppIcon = Join-Path $InstallDir "Apex3_logo.ico"
 
-# Komut satiri kisayolu. `cmd /k` ile acilir: bir konsol uygulamasi cift
-# tiklaninca cikisinda Windows pencereyi kapattigindan, kisayolun acacagi
-# pencere kabuk kapatmadigi icin acik kalir ve kullanici gomulu dokuman
-# listesini okuyabilir. Simge acikca verilir ki klasor ve kaldirma
-# kisayollari da ayni logoda birlesin.
+# Command-line shortcut. `cmd /k` keeps the window open: a console app
+# double-clicked would close the window on exit, but the shortcut's window
+# stays open so the user can read the embedded docs list. Icon is explicitly
+# set so folder and shortcut icons match the logo.
 $binExe = Join-Path $BinDir "apex3.exe"
 $consoleShortcut = $shell.CreateShortcut((Join-Path $ShortcutDir "Apex3.lnk"))
 $consoleShortcut.TargetPath = $env:ComSpec
@@ -148,6 +154,15 @@ $consoleShortcut.Arguments = "/k ""$binExe help"""
 $consoleShortcut.WorkingDirectory = $BinDir
 if (Test-Path $AppIcon) { $consoleShortcut.IconLocation = $AppIcon }
 $consoleShortcut.Save()
+
+# apackage command-line shortcut
+$pkgExe = Join-Path $BinDir "apackage.exe"
+$pkgShortcut = $shell.CreateShortcut((Join-Path $ShortcutDir "apackage.lnk"))
+$pkgShortcut.TargetPath = $env:ComSpec
+$pkgShortcut.Arguments = "/k ""$pkgExe --help"""
+$pkgShortcut.WorkingDirectory = $BinDir
+if (Test-Path $AppIcon) { $pkgShortcut.IconLocation = $AppIcon }
+$pkgShortcut.Save()
 
 $docsShortcut = $shell.CreateShortcut((Join-Path $ShortcutDir "Apex3 Docs.lnk"))
 $docsShortcut.TargetPath = Join-Path $InstallDir "docs"
@@ -184,7 +199,7 @@ $Meta = @{
 $Meta | ConvertTo-Json | Set-Content -Path (Join-Path $InstallDir "install-meta.json") -Encoding UTF8
 
 Write-Info ""
-Write-Info "Kurulum tamamlandi."
-Write-Info "Yeni acilan terminalde:  apex3 version"
-Write-Info "Mevcut pencere icin:     `$env:Path += ';$BinDir'"
+Write-Info "Installation complete."
+Write-Info "In a new terminal:  apex3 version   apackage --help"
+Write-Info "In this window:     `$env:Path += ';$BinDir'"
 exit 0

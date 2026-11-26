@@ -1,0 +1,24 @@
+<!DOCTYPE html>
+<html>
+<head><title>Apex3 Process</title></head>
+<body>
+<apex3>
+    // Safe external programs - konu.eylem naming.
+    // Enable in config.xml: <security exec="argv" allow="git,python3,node"/>
+    // The result is [exitCode, stdout, stderr].
+    let result = sys.run(["git", "--version"]);
+    io.write("code=" + conv.str(result[0]) + "<br>");
+    io.write(result[1]);
+    io.write(result[2]);
+
+    // Async form: let h = sys.spawn(["git", "--version"]);
+    //              let r = sys.wait(h);
+    // Per-call options are a class instance, for example:
+    //   class RunOptions { fn __construct(cwd, timeout) {
+    //       this.cwd = cwd; this.timeout = timeout; } }
+    //   sys.run(["git", "--version"], new RunOptions(".", 5000));
+    // Explicit shell only when config says exec="shell":
+    //   sys.shell("dir");
+</apex3>
+</body>
+</html>

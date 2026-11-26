@@ -1,6 +1,6 @@
 #include "test_framework.h"
 
-#include "packages/PackageManifest.h"
+#include "PackageManifest.h"
 
 using namespace apex3;
 

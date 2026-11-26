@@ -66,6 +66,21 @@ APX_TEST(parser_compound_assignment_desugars) {
                              "(= z (% z 5))"));
 }
 
+APX_TEST(parser_defer_statement) {
+    Diagnostics diagnostics;
+    std::vector<StmtPtr> program =
+        parseCode("fn f() { defer io.write(\"x\"); }", diagnostics);
+    APX_CHECK_EQ(diagnostics.count(), static_cast<std::size_t>(0));
+    APX_CHECK_EQ(dump(program), std::string("(fn f () (defer (call (get io write) \"x\")))"));
+
+    Diagnostics invalid;
+    parseCode("defer io.write(\"x\");", invalid);
+    APX_CHECK(invalid.hasErrors());
+    Diagnostics nonCall;
+    parseCode("fn f() { defer 1; }", nonCall);
+    APX_CHECK(nonCall.hasErrors());
+}
+
 APX_TEST(parser_compound_assignment_invalid_target) {
     Diagnostics diagnostics;
     parseCode("1 += 2;", diagnostics);
@@ -89,9 +104,9 @@ APX_TEST(parser_right_associative_assignment) {
 
 APX_TEST(parser_call_and_member) {
     Diagnostics diagnostics;
-    std::vector<StmtPtr> program = parseCode("Write(user.greet(\"hi\"));", diagnostics);
+    std::vector<StmtPtr> program = parseCode("io.write(user.greet(\"hi\"));", diagnostics);
     APX_CHECK_EQ(diagnostics.count(), static_cast<std::size_t>(0));
-    APX_CHECK_EQ(dump(program), std::string("(call Write (call (get user greet) \"hi\"))"));
+    APX_CHECK_EQ(dump(program), std::string("(call (get io write) (call (get user greet) \"hi\"))"));
 }
 
 APX_TEST(parser_index_and_array) {
@@ -148,6 +163,31 @@ APX_TEST(parser_for_loop) {
     APX_CHECK_EQ(diagnostics.count(), static_cast<std::size_t>(0));
     APX_CHECK_EQ(dump(program),
                  std::string("(for (let i 0) (< i 3) (= i (+ i 1)) (block (call f i)))"));
+}
+
+APX_TEST(parser_for_of_desugars_to_index_loop) {
+    Diagnostics diagnostics;
+    std::vector<StmtPtr> program =
+        parseCode("for (let x of [1, 2]) { io.write(x); }", diagnostics);
+    APX_CHECK_EQ(diagnostics.count(), static_cast<std::size_t>(0));
+    std::string dumped = dump(program);
+    APX_CHECK(dumped.find("(let __forof_arr (array 1 2))") != std::string::npos);
+    APX_CHECK(dumped.find("(let __forof_i 0)") != std::string::npos);
+    APX_CHECK(dumped.find("(call len __forof_arr)") != std::string::npos);
+    APX_CHECK(dumped.find("(= x (index __forof_arr __forof_i))") !=
+              std::string::npos);
+}
+
+APX_TEST(parser_switch_desugars_to_if_chain) {
+    Diagnostics diagnostics;
+    std::vector<StmtPtr> program = parseCode(
+        "switch (n) { case 1: io.write(\"a\"); break; default: io.write(\"d\"); }",
+        diagnostics);
+    APX_CHECK_EQ(diagnostics.count(), static_cast<std::size_t>(0));
+    std::string dumped = dump(program);
+    APX_CHECK(dumped.find("(let __switch_v n)") != std::string::npos);
+    APX_CHECK(dumped.find("(== __switch_v 1)") != std::string::npos);
+    APX_CHECK(dumped.find("(break)") != std::string::npos);
 }
 
 APX_TEST(parser_unary) {

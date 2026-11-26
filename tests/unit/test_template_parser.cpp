@@ -45,11 +45,11 @@ APX_TEST(template_parser_code_and_echo) {
 APX_TEST(template_parser_multiple_blocks) {
     Diagnostics diagnostics;
     std::vector<StmtPtr> program = parseTemplate(
-        "<apex3>let a = 1;</apex3><apex3= a ><apex3>Write(a);</apex3>", diagnostics);
+        "<apex3>let a = 1;</apex3><apex3= a ><apex3>io.write(a);</apex3>", diagnostics);
     APX_CHECK_EQ(diagnostics.count(), static_cast<std::size_t>(0));
     APX_CHECK_EQ(program.size(), static_cast<std::size_t>(3));
     APX_CHECK_EQ(dump(program),
-                 std::string("(let a 1)\n(echo a)\n(call Write a)"));
+                 std::string("(let a 1)\n(echo a)\n(call (get io write) a)"));
 }
 
 APX_TEST(template_parser_reports_code_syntax_error) {

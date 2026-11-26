@@ -1,40 +1,40 @@
-# Apex3 Paket Yöneticisi
+# Apex3 Package Manager
 
-Node.js ruhunda, XML tabanlı bir paket sistemi. Paketler `.apackage` (ZIP) olarak
-dağıtılır; proje bağımlılıkları `config.xml` içinde bildirilir.
+Node.js-inspired, XML-based package system. Packages are distributed as
+`.apackage` (ZIP); project dependencies are declared in `config.xml`.
 
-## Kavramlar
+## Concepts
 
-| Kavram            | Karşılık                                            |
-|-------------------|-----------------------------------------------------|
-| `.apackage`       | ZIP arşivi (manifest + kaynak)                      |
-| `apex3-package.xml`| Paket manifesti (Node'daki `package.json`)          |
-| `config.xml`      | Proje yapılandırması + bağımlılıklar (`.htaccess`)  |
-| `apex3_packages/`  | Kurulu paketler (Node'daki `node_modules`)          |
-| `apex3.lock`       | Çözülen sürümler + kaynak + sha256                  |
-| `index.xml`       | Statik kayıt defteri (herhangi bir URL'de)          |
+| Concept | Equivalent |
+|---------|------------|
+| `.apackage` | ZIP archive (manifest + source) |
+| `apex3-package.xml` | Package manifest (like `package.json` in Node) |
+| `config.xml` | Project configuration + dependencies (`.htaccess`-like) |
+| `apex3_packages/` | Installed packages (like `node_modules` in Node) |
+| `apex3.lock` | Resolved versions + source + sha256 |
+| `index.xml` | Static registry (any URL) |
 
-## Komutlar
+## Commands
 
 ```
-apex3 -i [@scope/ad | ad | url | dosya]   # kur (argumansiz: config.xml'den)
-apex3 -r <ad>                              # kaldir
-apex3 -u [ad]                              # guncelle (bos: hepsi)
-apex3 -ls                                  # kurulu paketleri listele
-apex3 search <terim>                       # kayit defterinde ara
-apex3 info <ad>                            # paket detaylari
-apex3 pack [cikti.apackage]                # projeyi paketle
-apex3 -g ...                               # global islem (yedek: -g bayragi)
+apex3 -i [@scope/name | name | url | file]   # install (no arg: from config.xml)
+apex3 -r <name>                              # remove
+apex3 -u [name]                              # update (empty: all)
+apex3 -ls                                    # list installed packages
+apex3 search <term>                          # search registry
+apex3 info <name>                            # package details
+apex3 pack [output.apackage]                 # package project
+apex3 -g ...                                 # global operation (backup: -g flag)
 ```
 
-## Kurulum kaynak sırası
+## Installation source order
 
-1. **Yerel dosya** — `apex3 -i .\demo.apackage`
-2. **URL** — `apex3 -i https://ornek.com/demo-1.0.0.apackage`
-3. **Kayıt defteri** — `apex3 -i demo` (veya `@Apex3/http-router`)
-4. Zaten kuruluysa atlanır.
+1. **Local file** — `apex3 -i .\demo.apackage`
+2. **URL** — `apex3 -i https://example.com/demo-1.0.0.apackage`
+3. **Registry** — `apex3 -i demo` (or `@Apex3/http-router`)
+4. Already installed → skipped.
 
-Kurulumda **kod çalıştırılmaz** (post-install script yoktur).
+**No code is executed during installation** (no post-install script).
 
 ## `config.xml`
 
@@ -50,21 +50,21 @@ Kurulumda **kod çalıştırılmaz** (post-install script yoktur).
   </dependencies>
 
   <packages>
-    <registry url="https://ornek.com/apex3/index.xml"/>
+    <registry url="https://example.com/apex3/index.xml"/>
     <install-dir>apex3_packages</install-dir>
     <!-- <cache-dir>%USERPROFILE%/.apex3/cache</cache-dir> -->
   </packages>
 </config>
 ```
 
-- `apex3 -i` (argümansız) → `<dependencies>` içindekileri kurar.
-- `apex3 -i demo` → kurar ve `config.xml` `<dependencies>` bölümüne ekler.
+- `apex3 -i` (no arg) → installs what's in `<dependencies>`.
+- `apex3 -i demo` → installs and adds to `config.xml` `<dependencies>`.
 
-## `apex3-package.xml` (paket manifesti)
+## `apex3-package.xml` (package manifest)
 
 ```xml
 <package name="@Apex3/http-router" version="1.2.0">
-  <description>Basit HTTP yonlendirici</description>
+  <description>Simple HTTP router</description>
   <author>apex3 team</author>
   <license>MIT</license>
   <dependencies>
@@ -73,22 +73,22 @@ Kurulumda **kod çalıştırılmaz** (post-install script yoktur).
 </package>
 ```
 
-## `index.xml` (kayıt defteri)
+## `index.xml` (registry)
 
-Statik bir dosyadır; GitHub raw, release, gist veya herhangi bir web sunucusunda
-barındırılabilir. Merkezî bir sunucu gerekmez.
+A static file; can be hosted on GitHub raw, release, gist, or any web server.
+No central server required.
 
 ```xml
 <registry>
   <package name="demo" latest="1.0.0">
-    <description>Ornek paket</description>
+    <description>Example package</description>
     <version value="0.9.0" url="https://.../demo-0.9.0.apackage"/>
     <version value="1.0.0" url="https://.../demo-1.0.0.apackage" sha256="..."/>
   </package>
 </registry>
 ```
 
-`sha256` verilirse indirilen arşiv doğrulanır.
+If `sha256` is given, the downloaded archive is verified.
 
 ## `apex3.lock`
 
@@ -99,12 +99,12 @@ barındırılabilir. Merkezî bir sunucu gerekmez.
 </lock>
 ```
 
-`apex3.lock` tekrarlanabilir kurulum sağlar ve kaldırma/güncellemede güncellenir.
+`apex3.lock` provides reproducible installation and is updated on remove/update.
 
-## Yerleşim
+## Layout
 
 ```
-proje/
+project/
 ├─ config.xml
 ├─ apex3.lock
 └─ apex3_packages/
@@ -117,14 +117,14 @@ proje/
          └─ src/...
 ```
 
-- Yerel kurulum: `./apex3_packages/`
-- Global kurulum (`-g`): `%USERPROFILE%\.apex3\apex3_packages\`
-- İndirme önbelleği: `%USERPROFILE%\.apex3\cache\`
+- Local install: `./apex3_packages/`
+- Global install (`-g`): `%USERPROFILE%\.apex3\apex3_packages\`
+- Download cache: `%USERPROFILE%\.apex3\cache\`
 
-`@Apex3` scope'u resmi/çekirdek paketlere ayrılmıştır.
+The `@Apex3` scope is reserved for official/core packages.
 
-## Güvenlik
+## Security
 
-- Arşiv açılırken path-traversal girdileri (`..`, mutlak yol) reddedilir.
-- `sha256` doğrulaması (registry sağlıyorsa).
-- Kurulum anında kod çalıştırılmaz.
+- Path-traversal entries (`..`, absolute paths) are rejected when opening archives.
+- `sha256` verification (if provided by registry).
+- No code execution at install time.

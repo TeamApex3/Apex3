@@ -1,0 +1,27 @@
+// Copy this file to <server-root>/routes.apex3. It is evaluated per request,
+// so edits are live without restarting. Function declarations are required:
+// the language has no anonymous function expression syntax yet.
+
+fn helloHandler() {
+    res.header("X-Route", "hello");
+    io.write("Hello, " + route.param("name") + "!");
+}
+
+fn createHandler() {
+    res.status(201);
+    io.write(res.json(json.read('{"ok":true,"id":7}')));
+}
+
+fn pingHandler() {
+    io.write("pong");
+}
+
+fn fallbackHandler() {
+    res.status(404);
+    io.write("Nothing matched this route.");
+}
+
+route.get("/hello/<name>", helloHandler);
+route.post("/items", createHandler);
+route.any("/ping", pingHandler);
+route.fallback(fallbackHandler);

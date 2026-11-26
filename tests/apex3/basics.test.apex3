@@ -1,0 +1,11 @@
+<!DOCTYPE html>
+<apex3>
+// `apex3 test` smoke test: basic language and assertion built-ins.
+test.eq(1 + 2, 3);
+test.eq("a" + "b", "ab");
+test.ok(true);
+test.ok(1 < 2);
+test.no(false);
+test.no(nil);
+io.write("PASS basics");
+</apex3>

@@ -1,8 +1,8 @@
 #include "test_framework.h"
 
 #include "common/Fs.h"
-#include "packages/PackageArchive.h"
-#include "packages/PackageManifest.h"
+#include "PackageArchive.h"
+#include "PackageManifest.h"
 
 #if defined(__GNUC__)
 #pragma GCC diagnostic push
@@ -40,7 +40,7 @@ APX_TEST(archive_pack_read_extract_roundtrip) {
     std::string src = fs::join(base, "src");
     std::string fileA = fs::join(fs::join(src, "lib"), "hello.apex3");
     std::string fileB = fs::join(src, "apex3-package.xml");
-    APX_CHECK(fs::writeFileBytes(fileA, "Write(\"selam\");\n"));
+    APX_CHECK(fs::writeFileBytes(fileA, "io.write(\"selam\");\n"));
     APX_CHECK(fs::writeFileBytes(fileB, kManifest));
 
     std::string archive = fs::join(base, "demo.apackage");
@@ -50,7 +50,7 @@ APX_TEST(archive_pack_read_extract_roundtrip) {
 
     std::string content;
     APX_CHECK(PackageArchive::readEntry(archive, "lib/hello.apex3", content, error));
-    APX_CHECK_EQ(content, std::string("Write(\"selam\");\n"));
+    APX_CHECK_EQ(content, std::string("io.write(\"selam\");\n"));
 
     PackageManifest manifest;
     APX_CHECK(PackageArchive::readManifest(archive, manifest, error));
@@ -62,7 +62,7 @@ APX_TEST(archive_pack_read_extract_roundtrip) {
     APX_CHECK(PackageArchive::extract(archive, out, error));
     std::string extracted;
     APX_CHECK(fs::readFileBytes(fs::join(fs::join(out, "lib"), "hello.apex3"), extracted));
-    APX_CHECK_EQ(extracted, std::string("Write(\"selam\");\n"));
+    APX_CHECK_EQ(extracted, std::string("io.write(\"selam\");\n"));
 
     fs::removeDirectoryRecursive(base);
 }

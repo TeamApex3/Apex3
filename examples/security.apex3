@@ -1,0 +1,28 @@
+<!DOCTYPE html>
+<html>
+<head><title>Apex3 Security</title></head>
+<body>
+<apex3>
+    // Enable in config.xml: <security csrf="on" csp="nonce"/>
+    // The token is stored in the signed session and is stable per session.
+    let token = csrf.token();
+    let supplied = req.form("csrf_token");
+    let message = "Submit the form.";
+
+    // On GET the field is empty; on POST it must match the session token.
+    if (supplied != "") {
+        if (csrf.verify(supplied)) {
+            message = "CSRF token verified.";
+        } else {
+            message = "CSRF token missing or invalid.";
+        }
+    }
+</apex3>
+<h1>CSRF example</h1>
+<p><apex3= message ></p>
+<form method="post">
+  <input type="hidden" name="csrf_token" value="<apex3= token >">
+  <button type="submit">Send</button>
+</form>
+</body>
+</html>

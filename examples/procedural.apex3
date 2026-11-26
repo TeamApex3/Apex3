@@ -1,0 +1,36 @@
+<!DOCTYPE html>
+<html>
+<head><title>Apex3 Procedural / Functional Style</title></head>
+<body>
+<apex3>
+    // Functions are first-class values in both engines. This file uses only
+    // syntax that runs identically in the tree and bytecode interpreters.
+
+    fn greet(name = "World", suffix = "!") {
+        return "Hello, " + name + suffix;
+    }
+
+    fn apply(f, value) {
+        return f(value);
+    }
+
+    fn makeAdder(step) {
+        fn add(x) { return x + step; }
+        return add;
+    }
+
+    let add5 = makeAdder(5);
+    io.write(greet() + "<br>");
+    io.write(greet("Apex3", "?") + "<br>");
+    io.write(apply(add5, 10) + "<br>");
+    io.write("typeof add5 = " + typeof add5 + "<br>");
+    io.write(nil ?? "fallback" + "<br>");
+    io.write(true ? "yes" : "no" + "<br>");
+
+    let rows = csv.parse("name,role\nAda,admin\nLinus,dev");
+    io.write(csv.stringify(rows) + "<br>");
+
+    log.info("procedural example ran");
+</apex3>
+</body>
+</html>

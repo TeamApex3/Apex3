@@ -1,5 +1,5 @@
-# Apex3 kaldirma betigi (PowerShell 5.1 uyumlu).
-# install.ps1 ile kurulan dizinde calisir; -Quiet parametresi sessiz moddur.
+# Apex3 uninstall script (PowerShell 5.1 compatible).
+# Runs from the directory installed by install.ps1; -Quiet enables silent mode.
 param(
     [switch]$Quiet,
     [switch]$Phase2,
@@ -8,8 +8,8 @@ param(
 
 if ($Phase2) {
     $ErrorActionPreference = "SilentlyContinue"
-    # Windows silmeyi reddeder: herhangi bir surecin calisma dizini olan
-    # dizin silinemez. Once kendi CWD'imizi disari cikiyoruz.
+    # Windows refuses deletion: a directory that is any process's working
+    # directory cannot be deleted. First move our own CWD out.
     Set-Location -LiteralPath $env:TEMP
     Start-Sleep -Milliseconds 800
     if ($Phase2Dir -and (Test-Path $Phase2Dir)) {
@@ -45,7 +45,7 @@ if (Test-Path $MetaPath) {
     } catch { }
 }
 
-if (-not $Quiet) { Write-Host "Apex3 kaldiriliyor ($InstallDir)..." }
+if (-not $Quiet) { Write-Host "Uninstalling Apex3 ($InstallDir)..." }
 
 $OldPath = [Environment]::GetEnvironmentVariable("Path", $Scope)
 if ($OldPath) {
@@ -77,15 +77,16 @@ if (Test-Path $UninstallKey) {
     Remove-Item -Recurse -Force -Path $UninstallKey
 }
 
-# Calisma dizini kaldirilacak klasorun icindeyse disari cikiyoruz: aksi
-# halde bu surecin (ve muhtemelen acik terminalin) tuttugu CWD, Phase2'nin
-# dizini silmesini engeller. Dizin zaten gidecek, eski konuma donulmez.
+# If the working directory is inside the folder being deleted, move out:
+# otherwise this process's (and possibly an open terminal's) CWD would block
+# Phase2 from deleting the directory. The directory is going away anyway, so
+# we don't return to the old location.
 try {
     $Here = (Get-Location).ProviderPath
     $Root = $InstallDir.TrimEnd('\')
     if ($Here -and (($Here.TrimEnd('\') -ieq $Root) -or ($Here.TrimEnd('\') + '\').StartsWith($Root + '\', [StringComparison]::OrdinalIgnoreCase))) {
         Set-Location -LiteralPath $env:TEMP
-        if (-not $Quiet) { Write-Host "Calisma dizini $Here konumundan cikarildi (dizin silinebilsin diye)." }
+        if (-not $Quiet) { Write-Host "Working directory $Here moved out (so the directory can be deleted)." }
     }
 } catch { }
 
@@ -100,6 +101,6 @@ Start-Process -FilePath "powershell.exe" -ArgumentList @(
 ) -WorkingDirectory $env:TEMP -WindowStyle Hidden
 
 if (-not $Quiet) {
-    Write-Host "Kaldirma tamamlandi. PATH degisikliginin gecerli olmasi icin terminali yeniden acin."
+    Write-Host "Uninstall complete. Reopen the terminal for PATH changes to take effect."
 }
 exit 0

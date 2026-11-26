@@ -1,0 +1,19 @@
+<!DOCTYPE html>
+<apex3>
+// `apex3 test` smoke test: for..of and switch parity.
+let got = "";
+for (let x of [1, 2, 3, 4]) {
+  if (x == 2) { continue; }
+  if (x == 4) { break; }
+  got = got + conv.str(x);
+}
+test.eq(got, "13");
+
+switch (2) {
+  case 1: got = "wrong"; break;
+  case 2: got = "right"; break;
+  default: got = "wrong";
+}
+test.eq(got, "right");
+io.write("PASS control-flow");
+</apex3>

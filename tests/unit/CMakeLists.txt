@@ -16,19 +16,27 @@ add_executable(apex3_tests
     test_template_parser.cpp
     test_interp.cpp
     test_vm.cpp
+    test_process.cpp
+    test_security.cpp
     test_server.cpp
     test_errorpage.cpp
     test_db.cpp
     test_hmac.cpp
     test_embedded.cpp
     test_selfextract.cpp
+    test_tls.cpp
 )
+if(APEX3_TARGET_WINDOWS)
+    target_sources(apex3_tests PRIVATE "${CMAKE_BINARY_DIR}/apex3_assets.rc")
+    add_dependencies(apex3_tests apex3_assets_refresh)
+endif()
 
-target_link_libraries(apex3_tests PRIVATE apex3core)
+target_link_libraries(apex3_tests PRIVATE
+    apex3_core
+    apex3_pkg
+    apex3_runtime
+)
 target_include_directories(apex3_tests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
 apex3_copy_runtime(apex3_tests)
-# The unit tests link the same embedded docs/examples as the CLI, so the
-# resource loader itself is covered.
-apex3_embed_assets(apex3_tests)
 
 add_test(NAME unit COMMAND apex3_tests)

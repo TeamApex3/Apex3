@@ -2,7 +2,7 @@
 <html>
 <head>
   <meta charset="utf-8">
-  <title>Apex3 - Server Info örnekleri</title>
+  <title>Apex3 - Server Info Examples</title>
   <style>
     body { font-family: Arial, sans-serif; max-width: 760px; margin: 40px auto; color: #222; }
     h1 { color: #ff751f; }
@@ -15,50 +15,50 @@
   </style>
 </head>
 <body>
-  <h1>Apex3 Server Info örnekleri</h1>
+  <h1>Apex3 Server Info Examples</h1>
 
-  <h2>1. Tek anahtar — basit veri</h2>
-  <p class="note">Her anahtar düz metin veya int döner; HTML değil.</p>
+  <h2>1. Single key — plain data</h2>
+  <p class="note">Each key returns plain text or int; not HTML.</p>
   <table>
-    <tr><th>Anahtar</th><th>Değer</th></tr>
-    <tr><td>version</td><td><code><apex3= Apex3.Info("version") ></code></td></tr>
-    <tr><td>engine</td><td><code><apex3= Apex3.Info("engine") ></code></td></tr>
-    <tr><td>platform</td><td><code><apex3= Apex3.Info("platform") ></code></td></tr>
-    <tr><td>uptime</td><td><code><apex3= str(Apex3.Info("uptime")) ></code> saniye</td></tr>
-    <tr><td>errors</td><td><code><apex3= Apex3.Info("errors") ></code></td></tr>
-    <tr><td>request</td><td><code><apex3= Apex3.Info("request") ></code></td></tr>
+    <tr><th>Key</th><th>Value</th></tr>
+    <tr><td>version</td><td><code><apex3= app.info("version") ></code></td></tr>
+    <tr><td>engine</td><td><code><apex3= app.info("engine") ></code></td></tr>
+    <tr><td>platform</td><td><code><apex3= app.info("platform") ></code></td></tr>
+    <tr><td>uptime</td><td><code><apex3= conv.str(app.info("uptime")) ></code> seconds</td></tr>
+    <tr><td>errors</td><td><code><apex3= app.info("errors") ></code></td></tr>
+    <tr><td>request</td><td><code><apex3= app.info("request") ></code></td></tr>
   </table>
 
-  <h2>2. Koşullu kullanım</h2>
+  <h2>2. Conditional usage</h2>
   <apex3>
-      let engine = Apex3.Info("engine");
+      let engine = app.info("engine");
       if (engine == "vm") {
-          Write("<p>Bu sayfa <b>bytecode VM</b> ile çalıştırılıyor (hızlı).</p>");
+          io.write("<p>This page runs on <b>bytecode VM</b> (fast).</p>");
       } else {
-          Write("<p>Bu sayfa <b>ağaç yürütmeci</b> ile çalıştırılıyor (--tree).</p>");
+          io.write("<p>This page runs on <b>tree-walking interpreter</b> (--tree).</p>");
       }
   </apex3>
 
-  <h2>3. Atanabilir dizi — satır satır erişim</h2>
-  <p class="note"><code>Info()</code> argümansız çağrıldığında işaretli bir dizi
-  döner; <code>info[0]</code> ilk satır <code>[anahtar, değer]</code> çiftidir.</p>
+  <h2>3. Assignable array — row-by-row access</h2>
+  <p class="note"><code>Info()</code> called without args returns a labeled array;
+  <code>info[0]</code> is the first row <code>[key, value]</code> pair.</p>
   <apex3>
-      let info = Apex3.Info();
-      Write("<p>İlk satır: <code>" + info[0][0] + " = " + info[0][1] + "</code></p>");
-      Write("<p>Toplam " + str(len(info)) + " bilgi satırı var.</p>");
+      let info = app.info();
+      io.write("<p>First row: <code>" + info[0][0] + " = " + info[0][1] + "</code></p>");
+      io.write("<p>Total " + conv.str(conv.len(info)) + " info rows.</p>");
   </apex3>
 
-  <h2>4. Tam ekran bilgi sayfası</h2>
-  <p class="note">Aşağıdaki bağlantı, sunucunun kendi ürettiği tam ekran
-  "Apex3 Runtime Info" sayfasını açar (yeni sekme):</p>
-  <p><a href="info-page.apex3" target="_blank">info-page.apex3 → Apex3.Info()</a></p>
+  <h2>4. Full-screen info page</h2>
+  <p class="note">The link below opens the server's own full-screen
+  "Apex3 Runtime Info" page (new tab):</p>
+  <p><a href="info-page.apex3" target="_blank">info-page.apex3 → app.info()</a></p>
 
-  <h2>5. Hata sayfasını dene</h2>
-  <p class="note">Bilinçli bir hata içeren sayfa — tam ekran hata sayfası
-  (kaynak satır + imleç + 2sn otomatik yenileme) görürsünüz:</p>
+  <h2>5. Try the error page</h2>
+  <p class="note">A page containing a deliberate error — full-screen error page
+  (source line + cursor + 2s auto-refresh) appears:</p>
   <p><a href="broken.apex3" target="_blank">broken.apex3 → Runtime Error</a></p>
 
   <hr>
-  <p class="note">Sayfa yenilendiğinde uptime/errors değerleri değişir.</p>
+  <p class="note">uptime/errors values change on page refresh.</p>
 </body>
 </html>

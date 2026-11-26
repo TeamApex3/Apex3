@@ -27,13 +27,13 @@ APX_TEST(template_text_only) {
 
 APX_TEST(template_code_block) {
     Diagnostics diagnostics;
-    std::vector<TemplateSegment> segments = scanText("a<apex3>Write();</apex3>b", diagnostics);
+    std::vector<TemplateSegment> segments = scanText("a<apex3>io.write();</apex3>b", diagnostics);
     APX_CHECK_EQ(diagnostics.count(), static_cast<std::size_t>(0));
     APX_CHECK_EQ(segments.size(), static_cast<std::size_t>(3));
     APX_CHECK(segments[0].kind == SegmentKind::Text);
     APX_CHECK_EQ(segments[0].content, std::string("a"));
     APX_CHECK(segments[1].kind == SegmentKind::Code);
-    APX_CHECK_EQ(segments[1].content, std::string("Write();"));
+    APX_CHECK_EQ(segments[1].content, std::string("io.write();"));
     APX_CHECK(segments[2].kind == SegmentKind::Text);
     APX_CHECK_EQ(segments[2].content, std::string("b"));
 }

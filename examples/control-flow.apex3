@@ -1,0 +1,28 @@
+<!DOCTYPE html>
+<html>
+<head><title>Apex3 Control Flow — for..of and switch</title></head>
+<body>
+<apex3>
+    // `for..of` iterates array values. `break` exits, `continue` advances.
+    // Both engines run the same desugared index loop, so behaviour is identical.
+    let names = ["Ada", "Linus", "Grace"];
+    let shown = "";
+    for (let name of names) {
+        if (name == "Linus") { continue; }
+        shown = shown + name + " ";
+    }
+    io.write("Names: " + shown + "<br>");
+
+    // `switch` compares by value with no fall-through; `default` is optional.
+    // `case 1: ...` works, and the older `case 1 { ... }` still works.
+    for (let code of [1, 2, 9]) {
+        switch (code) {
+            case 1: io.write("one"); break;
+            case 2: io.write("two"); break;
+            default: io.write("other (" + conv.str(code) + ")");
+        }
+        io.write("<br>");
+    }
+</apex3>
+</body>
+</html>

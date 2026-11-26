@@ -1,0 +1,43 @@
+<!DOCTYPE html>
+<html>
+<head><title>Apex3 Extended Server API</title></head>
+<body>
+<apex3>
+    // Extended server API — Phase 34.
+    // Every call below exists in both the tree walker and the bytecode VM.
+
+    io.write(enc.hex('Apex3'));
+    io.write(enc.unhex('4170657833'));
+
+    // Script-level rate limiting. Keys are arbitrary strings; the window is seconds.
+    io.write(rate.limit('example:extended-api', 2, 60));
+    io.write(rate.limit('example:extended-api', 2, 60));
+    io.write(rate.limit('example:extended-api', 2, 60));
+    io.write(rate.count('example:extended-api', 60));
+
+    // WebSocket hub. Handles come from ws.clients(); broadcast returns delivery count.
+    io.write(conv.len(ws.clients()) >= 0);
+    io.write(ws.broadcast('hello from apex3') >= 0);
+
+    // Missing translation keys fall back to the key itself.
+    io.write(i18n.t('missing.key'));
+
+    // cron.every reuses the shared event loop: "5s", "1m", or plain milliseconds.
+    fn tick() {
+        io.write('tick');
+    }
+    io.write(cron.every('5s', tick) > 0);
+</apex3>
+<!--
+Template/i18n/mail need optional config sections:
+  <template dir="views"/>
+  <i18n dir="i18n" locale="tr" fallback="en"/>
+  <mail file="mail.log"/>
+String substitution uses {{ name }} in templates and {name} in catalogs:
+
+  io.write(tpl.partial('card.txt', json.read('{"name":"Apex3"}')));
+  io.write(i18n.t('hello', json.read('{"name":"Apex3"}')));
+  io.write(mail.send(json.read('{"to":"a@b.co","subject":"Hi","body":"Body"}')));
+-->
+</body>
+</html>

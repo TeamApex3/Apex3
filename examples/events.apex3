@@ -1,0 +1,18 @@
+<!DOCTYPE html>
+<html>
+<head><title>Apex3 Events</title></head>
+<body>
+<apex3>
+    fn tick() { io.write("tick<br>"); }
+    // Fires when timers are drained after rendering.
+    clock.after(tick, 0);
+    // These are cancelled before they are due:
+    let later = clock.after(tick, 60000);
+    let many = clock.repeat(tick, 60000);
+    clock.sleep(5);  // blocking wait in milliseconds
+    clock.stopAfter(later);
+    clock.stopRepeat(many);
+</apex3>
+<p>done</p>
+</body>
+</html>
