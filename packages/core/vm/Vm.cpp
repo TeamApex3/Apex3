@@ -1,5 +1,6 @@
 #include "vm/Vm.h"
 
+#include <cmath>
 #include <cstdlib>
 #include <cstdio>
 #include <ctime>
@@ -13,6 +14,8 @@
 #include "common/Platform.h"
 #include "common/Proc.h"
 #include "common/ErrorCodes.h"
+#include "common/OperatorMath.h"
+#include "common/Validation.h"
 #include "server/ErrorPage.h"
 #include "template/TemplateScanner.h"
 
@@ -1114,6 +1117,71 @@ bool Vm::runDueTimers() {
 
 bool Vm::hasTimers() const { return !timers_.empty(); }
 
+void Vm::callCallable(const Span& span, std::size_t calleePos, int argc) {
+    VmValue callee = stack_[calleePos];
+
+    if (callee.isObjKind(VmObject::KNative)) {
+        NativeObj* native = static_cast<NativeObj*>(callee.obj);
+        if (native->fixedArity >= 0 && argc != native->fixedArity) {
+            runtimeError(span, "'" + native->nname + "' " +
+                                   std::to_string(native->fixedArity) +
+                                   " expects " + std::to_string(argc) +
+                                   " argument(s), got ");
+        }
+        // `calleePos + 1 == stack_.size()` for a zero-argument call;
+        // `&stack_[i]` would form a one-past-end reference (UB, and an
+        // abort in debug STL builds). `data() + i` is a valid pointer.
+        VmValue result =
+            native->fn(*this, stack_.data() + calleePos + 1, argc, span);
+        stack_.resize(calleePos);
+        push(result);
+        return;
+    }
+    if (callee.isObjKind(VmObject::KClosure)) {
+        ClosureObj* closure = static_cast<ClosureObj*>(callee.obj);
+        if (argc > closure->fn->arity || argc < closure->fn->minArgs) {
+            runtimeError(span, "function '" + closure->fn->fname + "' " +
+                                   std::to_string(closure->fn->arity) +
+                                   " expects " + std::to_string(argc) +
+                                   " argument(s), got ");
+        }
+        for (int missing = closure->fn->arity - argc; missing > 0; --missing)
+            push(VmValue::makeNil());
+        Frame next;
+        next.closure = closure;
+        next.chunk = &closure->fn->chunk;
+        next.ip = 0;
+        next.base = calleePos + 1;
+        next.calleePos = calleePos;
+        frames_.push_back(next);
+        return;
+    }
+    if (callee.isObjKind(VmObject::KBound)) {
+        BoundObj* bound = static_cast<BoundObj*>(callee.obj);
+        ClosureObj* closure = bound->method;
+        if (argc > closure->fn->arity || argc < closure->fn->minArgs) {
+            runtimeError(span, "function '" + closure->fn->fname + "' " +
+                                   std::to_string(closure->fn->arity) +
+                                   " expects " + std::to_string(argc) +
+                                   " argument(s), got ");
+        }
+        for (int missing = closure->fn->arity - argc; missing > 0; --missing)
+            push(VmValue::makeNil());
+        stack_.insert(stack_.begin() +
+                          static_cast<std::ptrdiff_t>(calleePos + 1),
+                      VmValue::makeObj(bound->instance));
+        Frame next;
+        next.closure = closure;
+        next.chunk = &closure->fn->chunk;
+        next.ip = 0;
+        next.base = calleePos + 1;
+        next.calleePos = calleePos;
+        frames_.push_back(next);
+        return;
+    }
+    runtimeError(span, "value is not callable");
+}
+
 VmValue Vm::run() {
     std::size_t stopAt = frames_.size() - 1;
     while (frames_.size() > stopAt) {
@@ -1386,6 +1454,24 @@ case OP_DUP: if (!stack_.empty()) push(stack_.back()); break;
             push(VmValue::makeInt(left.integer % right.integer));
             break;
         }
+        case OP_POWER: {
+            VmValue right = pop();
+            VmValue left = pop();
+            if (!vmutil::isNumber(left) || !vmutil::isNumber(right)) {
+                runtimeError(sp, "'**' requires numeric values");
+            }
+            if (left.type == VmValue::Type::Int &&
+                right.type == VmValue::Type::Int) {
+                long long exact = 0;
+                if (opmath::integerPower(left.integer, right.integer, exact)) {
+                    push(VmValue::makeInt(exact));
+                    break;
+                }
+            }
+            push(VmValue::makeFloat(std::pow(vmutil::toDouble(left),
+                                             vmutil::toDouble(right))));
+            break;
+        }
         case OP_NEGATE: {
             VmValue operand = pop();
             if (operand.type == VmValue::Type::Int) {
@@ -1406,13 +1492,27 @@ case OP_DUP: if (!stack_.empty()) push(stack_.back()); break;
             stack_.back() = VmValue::makeBool(vmutil::isTruthy(stack_.back()));
             break;
         }
+        case OP_BIT_NOT: {
+            VmValue operand = pop();
+            if (operand.type != VmValue::Type::Int) {
+                runtimeError(sp, "unary '~' requires an integer");
+            }
+            push(VmValue::makeInt(~operand.integer));
+            break;
+        }
 
         case OP_EQ:
-        case OP_NEQ: {
+        case OP_NEQ:
+        case OP_STRICT_EQ:
+        case OP_STRICT_NEQ: {
             VmValue right = pop();
             VmValue left = pop();
             bool equal = vmutil::valuesEqual(left, right);
-            push(VmValue::makeBool(op == OP_EQ ? equal : !equal));
+            if (op == OP_STRICT_EQ || op == OP_STRICT_NEQ) {
+                equal = left.type == right.type && equal;
+            }
+            push(VmValue::makeBool(op == OP_EQ || op == OP_STRICT_EQ
+                                       ? equal : !equal));
             break;
         }
         case OP_LT:
@@ -1445,6 +1545,106 @@ case OP_DUP: if (!stack_.empty()) push(stack_.back()); break;
             else if (op == OP_LE) push(VmValue::makeBool(cmp <= 0));
             else if (op == OP_GT) push(VmValue::makeBool(cmp > 0));
             else push(VmValue::makeBool(cmp >= 0));
+            break;
+        }
+        case OP_IN: {
+            VmValue right = pop();
+            VmValue left = pop();
+            if (right.isObjKind(VmObject::KArray)) {
+                ArrayObj* array = static_cast<ArrayObj*>(right.obj);
+                bool found = false;
+                for (std::size_t i = 0; i < array->items.size(); ++i) {
+                    if (vmutil::valuesEqual(array->items[i], left)) {
+                        found = true;
+                        break;
+                    }
+                }
+                push(VmValue::makeBool(found));
+                break;
+            }
+            if (right.isObjKind(VmObject::KString)) {
+                if (!left.isObjKind(VmObject::KString)) {
+                    runtimeError(sp, "operator 'in' expects a string on the left");
+                }
+                const std::string& haystack =
+                    static_cast<StringObj*>(right.obj)->value;
+                const std::string& needle =
+                    static_cast<StringObj*>(left.obj)->value;
+                push(VmValue::makeBool(haystack.find(needle) !=
+                                       std::string::npos));
+                break;
+            }
+            runtimeError(sp,
+                         "operator 'in' expects an array or string on the right");
+            break;
+        }
+        case OP_MATCH: {
+            VmValue right = pop();
+            VmValue left = pop();
+            if (!right.isObjKind(VmObject::KString)) {
+                runtimeError(sp, "operator '~=' expects a string pattern on the right");
+            }
+            push(VmValue::makeBool(validation::matchesRegex(
+                stringify(left),
+                static_cast<StringObj*>(right.obj)->value)));
+            break;
+        }
+        case OP_RANGE:
+        case OP_RANGE_EXCLUSIVE: {
+            VmValue right = pop();
+            VmValue left = pop();
+            if (left.type != VmValue::Type::Int ||
+                right.type != VmValue::Type::Int) {
+                runtimeError(sp, "range '..' expects integer bounds");
+            }
+            const long long start = left.integer;
+            const long long end = right.integer;
+            const bool ascending = start <= end;
+            // Unsigned subtraction avoids signed overflow for extreme bounds.
+            const unsigned long long distance = ascending
+                ? static_cast<unsigned long long>(end) -
+                      static_cast<unsigned long long>(start)
+                : static_cast<unsigned long long>(start) -
+                      static_cast<unsigned long long>(end);
+            if (distance >= 100000ULL) {
+                runtimeError(sp, "range is too large (maximum 100000 values)");
+            }
+            const std::size_t count = static_cast<std::size_t>(distance) +
+                (op == OP_RANGE ? 1u : 0u);
+            ArrayObj* out = newArray();
+            for (std::size_t i = 0; i < count; ++i) {
+                const long long value = ascending
+                    ? start + static_cast<long long>(i)
+                    : start - static_cast<long long>(i);
+                out->items.push_back(VmValue::makeInt(value));
+            }
+            push(VmValue::makeObj(out));
+            break;
+        }
+        case OP_BIT_AND:
+        case OP_BIT_OR:
+        case OP_BIT_XOR:
+        case OP_SHIFT_LEFT:
+        case OP_SHIFT_RIGHT: {
+            VmValue right = pop();
+            VmValue left = pop();
+            if (left.type != VmValue::Type::Int ||
+                right.type != VmValue::Type::Int) {
+                const char* symbol = op == OP_BIT_AND   ? "&"
+                                   : op == OP_BIT_OR    ? "|"
+                                   : op == OP_BIT_XOR   ? "^"
+                                   : op == OP_SHIFT_LEFT ? "<<"
+                                                         : ">>";
+                runtimeError(sp, std::string("operator '") + symbol +
+                                     "' requires integers");
+            }
+            long long value = 0;
+            if (op == OP_BIT_AND) value = left.integer & right.integer;
+            else if (op == OP_BIT_OR) value = left.integer | right.integer;
+            else if (op == OP_BIT_XOR) value = left.integer ^ right.integer;
+            else value = opmath::shiftBits(left.integer, right.integer,
+                                           op == OP_SHIFT_LEFT);
+            push(VmValue::makeInt(value));
             break;
         }
 
@@ -1492,6 +1692,12 @@ case OP_DUP: if (!stack_.empty()) push(stack_.back()); break;
             if (vmutil::isTruthy(condition)) frame.ip = target;
             break;
         }
+        case OP_JUMP_IF_NIL: {
+            unsigned int target = readU32(frame);
+            VmValue condition = pop();
+            if (condition.type == VmValue::Type::Nil) frame.ip = target;
+            break;
+        }
 
         case OP_CLOSURE: {
             unsigned int index = readU16(frame);
@@ -1517,68 +1723,39 @@ case OP_DUP: if (!stack_.empty()) push(stack_.back()); break;
         case OP_CALL: {
             unsigned char argc = readByte(frame);
             std::size_t calleePos = stack_.size() - argc - 1;
-            VmValue callee = stack_[calleePos];
-
-            if (callee.isObjKind(VmObject::KNative)) {
-                NativeObj* native = static_cast<NativeObj*>(callee.obj);
-                if (native->fixedArity >= 0 && argc != native->fixedArity) {
-                    runtimeError(sp, "'" + native->nname + "' " +
-                                         std::to_string(native->fixedArity) +
-                                         " expects " +
-                                         std::to_string(argc) + " argument(s), got ");
-                }
-                // `calleePos + 1 == stack_.size()` for a zero-argument call;
-                // `&stack_[i]` would form a one-past-end reference (UB, and an
-                // abort in debug STL builds). `data() + i` is a valid pointer.
-                VmValue result =
-                    native->fn(*this, stack_.data() + calleePos + 1, argc, sp);
+            callCallable(sp, calleePos, argc);
+            break;
+        }
+        case OP_CALL_SPREAD: {
+            unsigned char argc = readByte(frame);
+            std::vector<unsigned char> flags;
+            for (unsigned char i = 0; i < argc; ++i)
+                flags.push_back(readByte(frame));
+            const bool optional = readByte(frame) != 0;
+            std::size_t calleePos = stack_.size() - argc - 1;
+            if (optional && stack_[calleePos].type == VmValue::Type::Nil) {
                 stack_.resize(calleePos);
-                push(result);
+                push(VmValue::makeNil());
                 break;
             }
-            if (callee.isObjKind(VmObject::KClosure)) {
-                ClosureObj* closure = static_cast<ClosureObj*>(callee.obj);
-                if (argc > closure->fn->arity || argc < closure->fn->minArgs) {
-                    runtimeError(sp, "function '" + closure->fn->fname + "' " +
-                                         std::to_string(closure->fn->arity) +
-                                         " expects " +
-                                         std::to_string(argc) + " argument(s), got ");
+            std::vector<VmValue> expanded;
+            for (unsigned char i = 0; i < argc; ++i) {
+                VmValue arg = stack_[calleePos + 1 + i];
+                if (flags[i] && arg.isObjKind(VmObject::KArray)) {
+                    ArrayObj* array = static_cast<ArrayObj*>(arg.obj);
+                    for (std::size_t j = 0; j < array->items.size(); ++j)
+                        expanded.push_back(array->items[j]);
+                } else if (flags[i] && arg.type == VmValue::Type::Nil) {
+                    // `...nil` contributes no arguments.
+                } else if (flags[i]) {
+                    runtimeError(sp, "spread '...' requires an array");
+                } else {
+                    expanded.push_back(arg);
                 }
-                for (int missing = closure->fn->arity - argc; missing > 0; --missing)
-                    push(VmValue::makeNil());
-                Frame next;
-                next.closure = closure;
-                next.chunk = &closure->fn->chunk;
-                next.ip = 0;
-                next.base = calleePos + 1;
-                next.calleePos = calleePos;
-                frames_.push_back(next);
-                break;
             }
-            if (callee.isObjKind(VmObject::KBound)) {
-                BoundObj* bound = static_cast<BoundObj*>(callee.obj);
-                ClosureObj* closure = bound->method;
-                if (argc > closure->fn->arity || argc < closure->fn->minArgs) {
-                    runtimeError(sp, "function '" + closure->fn->fname + "' " +
-                                         std::to_string(closure->fn->arity) +
-                                         " expects " +
-                                         std::to_string(argc) + " argument(s), got ");
-                }
-                for (int missing = closure->fn->arity - argc; missing > 0; --missing)
-                    push(VmValue::makeNil());
-                stack_.insert(stack_.begin() +
-                                  static_cast<std::ptrdiff_t>(calleePos + 1),
-                              VmValue::makeObj(bound->instance));
-                Frame next;
-                next.closure = closure;
-                next.chunk = &closure->fn->chunk;
-                next.ip = 0;
-                next.base = calleePos + 1;
-                next.calleePos = calleePos;
-                frames_.push_back(next);
-                break;
-            }
-            runtimeError(sp, "value is not callable");
+            stack_.resize(calleePos + 1);
+            for (std::size_t i = 0; i < expanded.size(); ++i) push(expanded[i]);
+            callCallable(sp, calleePos, static_cast<int>(expanded.size()));
             break;
         }
         case OP_NEW: {

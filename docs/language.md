@@ -1,6 +1,6 @@
 # Apex3 Language Specification
 
-> Status: **Phase 37 (live-system helpers)**. Code is read, parsed and executed
+> Status: **Phase 41 (operator extensions)**. Code is read, parsed and executed
 > via `apex3 run` / `apex3 serve`; errors are reported, the process stays alive.
 > Default engine is bytecode VM; `--tree` switches to the tree walker. Error
 > messages are in English; identical on both engines. Feature history and the
@@ -109,15 +109,61 @@ in both engines. What was missing has now been wired up:
   matching the bytecode VM.
 - **`?:` and `??`** — fixed a parser lookahead bug where optional chaining
   (`?.`) consumed a bare `?`, so ternaries and null-coalescing now work in
-  call arguments and variable initializers.
+  call arguments and variable initializers. `??` is **nil-only**: `false`, `0`
+  and `""` are real values and are never replaced.
 - **`?.` (optional chaining)** — `obj?.field` returns `nil` when `obj` is nil,
   not an instance, or has no such field/method (the VM's `OP_GET_PROP_OPT`
-  semantics; the tree walker takes the same paths).
+  semantics; the tree walker takes the same paths). `fn?.()` additionally
+  calls a callable only when it is non-nil, returning `nil` otherwise.
 - **`??=`** — `x ??= value` desugars to `x = x ?? value`; assignment happens
-  only when the current value is falsy (the existing `??` truthiness rule), so
-  no new opcode or runtime branch is needed.
+  only when the current value is `nil`.
 
 `apex3 examples procedural` prints a runnable example.
+
+### Operators
+
+All operators below are implemented in the parser so the tree walker and the
+bytecode VM execute identical logic.
+
+Precedence, from tightest to loosest: `**`; leading unary (`!`, `-`, `~`,
+`typeof`); `* / %`; `+ -`; `<< >>`; `.. ..<`; `< <= > >= in ~=`;
+`== != === !==`; `&`; `^`; `|`; `&&`; `||`; `?:` / `??`; assignments.
+`**` is right-associative, and a leading unary operator binds looser than it
+(`-2 ** 2` is `-4`, while `2 ** -1` is `0.5`).
+
+| Syntax | Meaning |
+|--------|---------|
+| `a ** b` | Exponentiation, right-associative (`2 ** 3 ** 2` = `512`). Integer exponents use a shared 64-bit fast path with a float fallback on overflow; negative exponents return a float. |
+| `a === b`, `a !== b` | Strict equality/inequality: both the runtime type and the value must match (`2 === 2.0` is `false`). |
+| `a in b` | Array membership (by value) or substring test for strings. |
+| `a ~= pattern` | Regular-expression match; the left side is stringified and the right side is the pattern. |
+| `a..b`, `a..<b` | Integer range producing an array; `..` is inclusive, `..<` excludes the upper bound. Descending ranges work, and generation is capped at 100000 elements. |
+| `a & b`, `a | b`, `a ^ b` | Bitwise AND, OR, XOR on 64-bit signed integers. |
+| `~a` | Bitwise NOT on a 64-bit signed integer. |
+| `a << b`, `a >> b` | Deterministic 64-bit left/right shifts (shared helper in both engines). |
+| `a |> f` | Pipeline: desugars to `f(a)`; chains left to right (`x |> f |> g` = `g(f(x))`). |
+| `f(...args)` | Spread arguments: expands an array into positional call arguments. |
+| `f?.()` | Optional call: calls `f`, or evaluates to `nil` when `f` is `nil`. |
+| `x ||= v` | Assign `v` only when `x` is falsy, preserving the original value otherwise (`x ? x : v`). |
+| `x &&= v` | Assign `v` only when `x` is truthy, preserving the original value otherwise (`x ? v : x`). |
+| `x ?? v`, `x ??= v` | Nil-coalescing: fall back only when `x` is `nil`; `false`, `0` and `""` are kept. |
+
+```apex3
+io.write(conv.str(2 ** 3 ** 2));        // 512
+io.write(2 === 2.0);                    // false
+io.write(3 in [1, 2, 3]);               // true
+io.write("ell" in "hello");             // true
+io.write("cat" ~= "^(cat|dog)$");       // true
+io.write(conv.str((1..4)[2]));          // 3
+io.write(conv.str(6 & 3));              // 2
+fn inc(x) { return x + 1; }
+io.write(conv.str(5 |> inc));           // 6
+let xs = [1, 2, 3];
+io.write(conv.str(sum(...xs)));         // 6 (spread)
+let maybe = nil;
+io.write(maybe?.() == nil);             // true
+let a = 0; a ||= 5; io.write(a);        // 5
+```
 
 ### for..of and switch
 

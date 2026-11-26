@@ -12,12 +12,24 @@ bool arithmeticOpcode(const std::string& op, unsigned char& out) {
     if (op == "*") { out = OP_MUL; return true; }
     if (op == "/") { out = OP_DIV; return true; }
     if (op == "%") { out = OP_MOD; return true; }
+    if (op == "**") { out = OP_POWER; return true; }
     if (op == "==") { out = OP_EQ; return true; }
     if (op == "!=") { out = OP_NEQ; return true; }
+    if (op == "===") { out = OP_STRICT_EQ; return true; }
+    if (op == "!==") { out = OP_STRICT_NEQ; return true; }
     if (op == "<") { out = OP_LT; return true; }
     if (op == "<=") { out = OP_LE; return true; }
     if (op == ">") { out = OP_GT; return true; }
     if (op == ">=") { out = OP_GE; return true; }
+    if (op == "in") { out = OP_IN; return true; }
+    if (op == "~=") { out = OP_MATCH; return true; }
+    if (op == "..") { out = OP_RANGE; return true; }
+    if (op == "..<") { out = OP_RANGE_EXCLUSIVE; return true; }
+    if (op == "&") { out = OP_BIT_AND; return true; }
+    if (op == "|") { out = OP_BIT_OR; return true; }
+    if (op == "^") { out = OP_BIT_XOR; return true; }
+    if (op == "<<") { out = OP_SHIFT_LEFT; return true; }
+    if (op == ">>") { out = OP_SHIFT_RIGHT; return true; }
     return false;
 }
 
@@ -743,6 +755,10 @@ void Compiler::compile(const Expr& exprRef) {
             emit(OP_NEGATE, sp);
             return;
         }
+        if (e->op == "~") {
+            emit(OP_BIT_NOT, sp);
+            return;
+        }
         error(sp, "unknown unary operator '" + e->op + "'");
         return;
     }
@@ -756,8 +772,28 @@ void Compiler::compile(const Expr& exprRef) {
             compile(*e->arguments[i]);
         }
         if (failed_) return;
-        emit(OP_CALL, sp);
+        bool hasSpread = false;
+        for (std::size_t i = 0; i < e->arguments.size(); ++i) {
+            if (i < e->spreadArguments.size() && e->spreadArguments[i]) {
+                hasSpread = true;
+                break;
+            }
+        }
+        if (!hasSpread && !e->optionalCall) {
+            emit(OP_CALL, sp);
+            emit(static_cast<unsigned char>(e->arguments.size()), sp);
+            return;
+        }
+        // Extended call form: argc, one spread flag per argument, then the
+        // optional-call flag. Both engines share the same desugared AST.
+        emit(OP_CALL_SPREAD, sp);
         emit(static_cast<unsigned char>(e->arguments.size()), sp);
+        for (std::size_t i = 0; i < e->arguments.size(); ++i) {
+            const bool spread = i < e->spreadArguments.size() &&
+                                e->spreadArguments[i];
+            emit(static_cast<unsigned char>(spread ? 1 : 0), sp);
+        }
+        emit(static_cast<unsigned char>(e->optionalCall ? 1 : 0), sp);
         return;
     }
     if (const GetExpr* e = dynamic_cast<const GetExpr*>(expr)) {
@@ -814,7 +850,7 @@ void Compiler::compile(const Expr& exprRef) {
     if (const NullCoalesceExpr* e = dynamic_cast<const NullCoalesceExpr*>(expr)) {
         compile(*e->left);
         emit(OP_DUP, sp);
-        std::size_t skipJump = emitJump(OP_JUMP_IF_FALSE, sp); // nil -> right
+        std::size_t skipJump = emitJump(OP_JUMP_IF_NIL, sp); // nil -> right
         std::size_t endJump = emitJump(OP_JUMP, sp);            // non-nil -> end
         patchJump(skipJump);
         emit(OP_POP, sp); // remove left

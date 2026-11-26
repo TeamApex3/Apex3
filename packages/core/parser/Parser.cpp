@@ -706,7 +706,11 @@ ExprPtr cloneExpr(const Expr& e) {
         n->callee = cloneExpr(*v->callee);
         for (std::size_t i = 0; i < v->arguments.size(); ++i) {
             n->arguments.push_back(cloneExpr(*v->arguments[i]));
+            const bool spread = i < v->spreadArguments.size() &&
+                                v->spreadArguments[i];
+            n->spreadArguments.push_back(spread);
         }
+        n->optionalCall = v->optionalCall;
         n->span = v->span;
         return n;
     }
@@ -755,7 +759,7 @@ ExprPtr cloneExpr(const Expr& e) {
 } // namespace
 
 ExprPtr Parser::conditional() {
-    ExprPtr expr = logicalOr();
+    ExprPtr expr = pipeline();
     // `??=` is handled in assignment(); leave the operator untouched here.
     const bool coalesceAssign =
         check(TokenType::Question) && current_ + 2 < tokens_.size() &&
@@ -790,6 +794,19 @@ ExprPtr Parser::conditional() {
     return expr;
 }
 
+ExprPtr Parser::pipeline() {
+    ExprPtr expr = logicalOr();
+    while (match(TokenType::Pipe)) {
+        ExprPtr callee = logicalOr();
+        std::unique_ptr<CallExpr> node(new CallExpr());
+        node->span = Span::merge(expr->span, callee->span);
+        node->callee = std::move(callee);
+        node->arguments.push_back(std::move(expr));
+        expr = std::move(node);
+    }
+    return expr;
+}
+
 ExprPtr Parser::assignment() {
     ExprPtr expr = conditional();
     if (match(TokenType::Assign)) {
@@ -812,6 +829,8 @@ ExprPtr Parser::assignment() {
     else if (match(TokenType::StarAssign)) compoundOp = "*";
     else if (match(TokenType::SlashAssign)) compoundOp = "/";
     else if (match(TokenType::PercentAssign)) compoundOp = "%";
+    else if (match(TokenType::OrOrAssign)) compoundOp = "||";
+    else if (match(TokenType::AndAndAssign)) compoundOp = "&&";
     if (!compoundOp.empty()) {
         Token equals = previous();
         ExprPtr value = assignment();
@@ -820,11 +839,32 @@ ExprPtr Parser::assignment() {
         }
         ExprPtr left = cloneExpr(*expr);
         if (!left) return expr;
-        std::unique_ptr<BinaryExpr> combined(new BinaryExpr());
-        combined->span = Span::merge(expr->span, value->span);
-        combined->op = compoundOp;
-        combined->left = std::move(left);
-        combined->right = std::move(value);
+        ExprPtr combined;
+        if (compoundOp == "||" || compoundOp == "&&") {
+            // Preserve the original value: `x ||= v` is `x ? x : v`, not a
+            // boolean assignment. Both branches already have evaluators in
+            // the tree walker and the VM.
+            ExprPtr other = cloneExpr(*expr);
+            if (!other) return expr;
+            std::unique_ptr<TernaryExpr> ternary(new TernaryExpr());
+            ternary->span = Span::merge(expr->span, value->span);
+            ternary->condition = std::move(left);
+            if (compoundOp == "||") {
+                ternary->thenExpr = std::move(other);
+                ternary->elseExpr = std::move(value);
+            } else {
+                ternary->thenExpr = std::move(value);
+                ternary->elseExpr = std::move(other);
+            }
+            combined = std::move(ternary);
+        } else {
+            std::unique_ptr<BinaryExpr> binary(new BinaryExpr());
+            binary->span = Span::merge(expr->span, value->span);
+            binary->op = compoundOp;
+            binary->left = std::move(left);
+            binary->right = std::move(value);
+            combined = std::move(binary);
+        }
         std::unique_ptr<AssignExpr> node(new AssignExpr());
         node->span = Span::merge(expr->span, combined->span);
         node->target = std::move(expr);
@@ -877,10 +917,10 @@ ExprPtr Parser::logicalOr() {
 }
 
 ExprPtr Parser::logicalAnd() {
-    ExprPtr expr = equality();
+    ExprPtr expr = bitwiseOr();
     while (match(TokenType::AndAnd)) {
         std::string op = previous().lexeme;
-        ExprPtr right = equality();
+        ExprPtr right = bitwiseOr();
         std::unique_ptr<BinaryExpr> node(new BinaryExpr());
         node->span = Span::merge(expr->span, right->span);
         node->op = op;
@@ -891,34 +931,95 @@ ExprPtr Parser::logicalAnd() {
     return expr;
 }
 
+namespace {
+
+ExprPtr makeBinary(ExprPtr left, const Token& op, ExprPtr right) {
+    std::unique_ptr<BinaryExpr> node(new BinaryExpr());
+    node->span = Span::merge(left->span, right->span);
+    node->op = op.lexeme;
+    node->left = std::move(left);
+    node->right = std::move(right);
+    return node;
+}
+
+} // namespace
+
 ExprPtr Parser::equality() {
     ExprPtr expr = comparison();
-    while (check(TokenType::EqualEqual) || check(TokenType::BangEqual)) {
-        std::string op = advance().lexeme;
-        ExprPtr right = comparison();
-        std::unique_ptr<BinaryExpr> node(new BinaryExpr());
-        node->span = Span::merge(expr->span, right->span);
-        node->op = op;
-        node->left = std::move(expr);
-        node->right = std::move(right);
-        expr = std::move(node);
+    while (check(TokenType::EqualEqual) || check(TokenType::BangEqual) ||
+           check(TokenType::StrictEqual) || check(TokenType::StrictBangEqual)) {
+        Token op = advance();
+        expr = makeBinary(std::move(expr), op, comparison());
+    }
+    return expr;
+}
+
+ExprPtr Parser::bitwiseOr() {
+    ExprPtr expr = bitwiseXor();
+    while (check(TokenType::BitOr)) {
+        Token op = advance();
+        expr = makeBinary(std::move(expr), op, bitwiseXor());
+    }
+    return expr;
+}
+
+ExprPtr Parser::bitwiseXor() {
+    ExprPtr expr = bitwiseAnd();
+    while (check(TokenType::BitXor)) {
+        Token op = advance();
+        expr = makeBinary(std::move(expr), op, bitwiseAnd());
+    }
+    return expr;
+}
+
+ExprPtr Parser::bitwiseAnd() {
+    ExprPtr expr = equality();
+    while (check(TokenType::BitAnd)) {
+        Token op = advance();
+        expr = makeBinary(std::move(expr), op, equality());
     }
     return expr;
 }
 
 ExprPtr Parser::comparison() {
-    ExprPtr expr = term();
+    ExprPtr expr = shift();
     while (check(TokenType::Less) || check(TokenType::LessEqual) ||
            check(TokenType::Greater) || check(TokenType::GreaterEqual) ||
+           check(TokenType::MatchOp) || checkKeyword("in") ||
            checkKeyword("instanceof")) {
-        std::string op = advance().lexeme;
-        ExprPtr right = term();
-        std::unique_ptr<BinaryExpr> node(new BinaryExpr());
-        node->span = Span::merge(expr->span, right->span);
-        node->op = op;
-        node->left = std::move(expr);
-        node->right = std::move(right);
-        expr = std::move(node);
+        Token op = advance();
+        expr = makeBinary(std::move(expr), op, shift());
+    }
+    return expr;
+}
+
+ExprPtr Parser::shift() {
+    ExprPtr expr = range();
+    while (check(TokenType::ShiftLeft) || check(TokenType::ShiftRight)) {
+        Token op = advance();
+        expr = makeBinary(std::move(expr), op, range());
+    }
+    return expr;
+}
+
+ExprPtr Parser::range() {
+    ExprPtr expr = term();
+    while (check(TokenType::RangeInclusive) ||
+           check(TokenType::RangeExclusive)) {
+        Token op = advance();
+        expr = makeBinary(std::move(expr), op, term());
+    }
+    return expr;
+}
+
+ExprPtr Parser::power() {
+    // `**` binds tighter than arithmetic, but looser than a leading unary
+    // operator on the left: -2 ** 2 is -(2 ** 2). The exponent itself is a
+    // full unary/power expression, which keeps ** right-associative.
+    ExprPtr expr = call();
+    if (check(TokenType::Power)) { // right-associative
+        Token op = advance();
+        expr = makeBinary(std::move(expr), op, unary());
     }
     return expr;
 }
@@ -963,7 +1064,8 @@ ExprPtr Parser::unary() {
         node->operand = std::move(operand);
         return node;
     }
-    if (check(TokenType::Bang) || check(TokenType::Minus)) {
+    if (check(TokenType::Bang) || check(TokenType::Minus) ||
+        check(TokenType::BitNot)) {
         Token op = advance();
         ExprPtr operand = unary();
         std::unique_ptr<UnaryExpr> node(new UnaryExpr());
@@ -972,7 +1074,7 @@ ExprPtr Parser::unary() {
         node->operand = std::move(operand);
         return node;
     }
-    return call();
+    return power();
 }
 
 ExprPtr Parser::call() {
@@ -982,7 +1084,20 @@ ExprPtr Parser::call() {
             Span calleeSpan = expr->span;
             std::unique_ptr<CallExpr> node(new CallExpr());
             node->callee = std::move(expr);
-            node->arguments = parseArguments();
+            parseArgumentsInto(node->arguments, node->spreadArguments);
+            node->span = Span::merge(calleeSpan, previous().span);
+            expr = std::move(node);
+        } else if (check(TokenType::Question) && current_ + 2 < tokens_.size() &&
+                   tokens_[current_ + 1].type == TokenType::Dot &&
+                   tokens_[current_ + 2].type == TokenType::LeftParen) {
+            advance(); // consume '?'
+            advance(); // consume '.'
+            consume(TokenType::LeftParen, "expected '(' after '?.'");
+            Span calleeSpan = expr->span;
+            std::unique_ptr<CallExpr> node(new CallExpr());
+            node->callee = std::move(expr);
+            node->optionalCall = true;
+            parseArgumentsInto(node->arguments, node->spreadArguments);
             node->span = Span::merge(calleeSpan, previous().span);
             expr = std::move(node);
         } else if (check(TokenType::Question) && current_ + 1 < tokens_.size() &&
@@ -1021,14 +1136,22 @@ ExprPtr Parser::call() {
     return expr;
 }
 
-std::vector<ExprPtr> Parser::parseArguments() {
-    std::vector<ExprPtr> arguments;
+void Parser::parseArgumentsInto(std::vector<ExprPtr>& arguments,
+                                std::vector<bool>& spread) {
     if (!check(TokenType::RightParen)) {
         do {
+            const bool isSpread = match(TokenType::Ellipsis);
             arguments.push_back(expression());
+            spread.push_back(isSpread);
         } while (match(TokenType::Comma));
     }
     consume(TokenType::RightParen, "expected ')' after arguments");
+}
+
+std::vector<ExprPtr> Parser::parseArguments() {
+    std::vector<ExprPtr> arguments;
+    std::vector<bool> spread;
+    parseArgumentsInto(arguments, spread);
     return arguments;
 }
 

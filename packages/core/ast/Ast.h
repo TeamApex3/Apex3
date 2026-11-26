@@ -148,10 +148,16 @@ struct UnaryExpr : Expr {
 struct CallExpr : Expr {
     ExprPtr callee;
     std::vector<ExprPtr> arguments;
+    // Parallel to `arguments`: a true entry means `...value` spreads an array
+    // into individual arguments. Optional calls (`fn?.()`) yield nil for a
+    // nil callee instead of reporting "value is not callable".
+    std::vector<bool> spreadArguments;
+    bool optionalCall = false;
     void print(std::ostream& out) const override {
         out << "(call ";
         callee->print(out);
         for (std::size_t i = 0; i < arguments.size(); ++i) {
+            if (i < spreadArguments.size() && spreadArguments[i]) out << " ...";
             out << ' ';
             arguments[i]->print(out);
         }

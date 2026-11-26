@@ -710,7 +710,14 @@ std::string formatCode(const std::string& code, const std::string& fileName) {
                      t.type == TokenType::EqualEqual || t.type == TokenType::BangEqual ||
                      t.type == TokenType::Less || t.type == TokenType::LessEqual ||
                      t.type == TokenType::Greater || t.type == TokenType::GreaterEqual ||
-                     t.type == TokenType::AndAnd || t.type == TokenType::OrOr);
+                     t.type == TokenType::AndAnd || t.type == TokenType::OrOr ||
+                     t.type == TokenType::Power || t.type == TokenType::StrictEqual ||
+                     t.type == TokenType::StrictBangEqual || t.type == TokenType::MatchOp ||
+                     t.type == TokenType::Pipe || t.type == TokenType::RangeInclusive ||
+                     t.type == TokenType::RangeExclusive || t.type == TokenType::BitAnd ||
+                     t.type == TokenType::BitOr || t.type == TokenType::BitXor ||
+                     t.type == TokenType::ShiftLeft || t.type == TokenType::ShiftRight ||
+                     t.type == TokenType::AndAndAssign || t.type == TokenType::OrOrAssign);
         if (t.type == TokenType::LeftBrace) {
             out << "\n";
             ++depth;

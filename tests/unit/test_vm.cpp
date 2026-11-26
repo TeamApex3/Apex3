@@ -1125,7 +1125,7 @@ APX_TEST(vm_parity_functional_expressions) {
         "let b = false; io.write(b ?? \"fallback\");"
         "io.write(true ? \"yes\" : \"no\");"
         "io.write(false ? \"yes\" : \"no\");",
-        "3functionfunctionintstringfallbackfallbackyesno");
+        "3functionfunctionintstringfallbackfalseyesno");
 }
 APX_TEST(vm_parity_default_parameters) {
     checkProgram(
@@ -1172,7 +1172,76 @@ APX_TEST(vm_parity_null_coalescing_assignment) {
         "x ?" "?= \"filled\"; io.write(x);"
         "x ?" "?= \"other\"; io.write(x);"
         "let y = 0; y ?" "?= 9; io.write(y);",
-        "filledfilled9");
+        "filledfilled0");
+}
+APX_TEST(vm_parity_null_coalescing_is_nil_only) {
+    checkProgram(
+        "io.write(nil ?? \"fallback\");"
+        "io.write(false ?? \"fallback\");"
+        "io.write(0 ?? \"fallback\");"
+        "io.write(\"\" ?? \"fallback\");"
+        "let b = false; b ?" "?= true; io.write(b);"
+        "let s = \"\"; s ?" "?= \"set\"; io.write(s);",
+        "fallbackfalse0false");
+}
+APX_TEST(vm_parity_operator_extensions) {
+    checkProgram(
+        "io.write(conv.str(2 ** 10));"
+        "io.write(conv.str(2 ** 3 ** 2));"
+        "io.write(conv.str(2 ** -1));"
+        "io.write(2 === 2);"
+        "io.write(2 === 2.0);"
+        "io.write(2 !== 2.0);"
+        "io.write(3 in [1, 2, 3]);"
+        "io.write(\"ell\" in \"hello\");"
+        "io.write(\"cat\" ~= \"^(cat|dog)$\");",
+        "10245120.5truefalsetruetruetruetrue");
+}
+APX_TEST(vm_parity_range_and_bitwise_operators) {
+    checkProgram(
+        "io.write(conv.len(1..4));"
+        "io.write(conv.str((1..4)[0]));"
+        "io.write(conv.len(1..<4));"
+        "io.write(conv.str((4..1)[2]));"
+        "io.write(conv.str(6 & 3));"
+        "io.write(conv.str(6 | 3));"
+        "io.write(conv.str(6 ^ 3));"
+        "io.write(conv.str(~6));"
+        "io.write(conv.str(1 << 4));"
+        "io.write(conv.str(-16 >> 2));",
+        "4132275-716-4");
+}
+APX_TEST(vm_parity_pipeline_spread_optional_and_logical_assign) {
+    checkProgram(
+        "fn inc(x) { return x + 1; }"
+        "fn sum3(a, b, c) { return a + b + c; }"
+        "io.write(conv.str(5 |> inc));"
+        "io.write(conv.str(5 |> inc |> inc));"
+        "let xs = [1, 2, 3];"
+        "io.write(conv.str(sum3(...xs)));"
+        "let missing = nil;"
+        "io.write(missing?.() == nil);"
+        "io.write(conv.str(inc?.(9)));"
+        "let a = 0; a ||= 5; io.write(conv.str(a));"
+        "let b = 3; b ||= 5; io.write(conv.str(b));"
+        "let c = 0; c &&= 5; io.write(conv.str(c));"
+        "let d = 3; d &&= 5; io.write(conv.str(d));",
+        "676true105305");
+}
+APX_TEST(vm_parity_operator_regressions) {
+    checkProgram(
+        "io.write(conv.str(true ? (1) : 2));"
+        "io.write(conv.str(-2 ** 2));"
+        "io.write(conv.str(2 ** -1));"
+        "io.write(conv.str(1 ** 1000000000000));"
+        "io.write(conv.str(0 ** 1000000000000));"
+        "io.write(conv.str((-1) ** 1000000000001));"
+        "io.write(conv.str((-2) ** 63));"
+        "let f = nil; io.write(f?.(...5) == nil);"
+        "fn g(a, b) { return a; }"
+        "fn mark() { io.write(\"M\"); return 1; }"
+        "try { g(...5, mark()); } catch (e) { io.write(\"E\"); }",
+        "1-40.510-1-9223372036854775808trueME");
 }
 
 APX_TEST(vm_parity_error_factories_and_net_namespace) {

@@ -21,6 +21,7 @@
 #include "common/ErrorCodes.h"
 #include "common/I18n.h"
 #include "common/Mail.h"
+#include "common/OperatorMath.h"
 #include "common/RateLimit.h"
 #include "common/RequestUtils.h"
 #include "common/SessionStore.h"
@@ -5707,7 +5708,9 @@ Value Interpreter::evaluate(const Expr* expr) {
     }
     if (const NullCoalesceExpr* e = dynamic_cast<const NullCoalesceExpr*>(expr)) {
         Value left = evaluate(e->left.get());
-        return isTruthy(left) ? left : evaluate(e->right.get());
+        // `??` is nil-only; false/0/"" are real values and must be preserved,
+        // matching the VM's OP_JUMP_IF_NIL.
+        return left.type == Value::Type::Nil ? evaluate(e->right.get()) : left;
     }
     if (const TernaryExpr* e = dynamic_cast<const TernaryExpr*>(expr)) {
         return isTruthy(evaluate(e->condition.get()))
@@ -5738,9 +5741,30 @@ Value Interpreter::evaluate(const Expr* expr) {
     }
     if (const CallExpr* e = dynamic_cast<const CallExpr*>(expr)) {
         Value callee = evaluate(e->callee.get());
+        // The VM evaluates every argument before OP_CALL_SPREAD validates
+        // spreads or short-circuits an optional nil callee. Mirror that order
+        // so side effects and diagnostics stay identical in both engines.
+        std::vector<Value> evaluated;
+        evaluated.reserve(e->arguments.size());
+        for (std::size_t i = 0; i < e->arguments.size(); ++i)
+            evaluated.push_back(evaluate(e->arguments[i].get()));
+        if (e->optionalCall && callee.type == Value::Type::Nil) {
+            return Value::makeNil();
+        }
         std::vector<Value> args;
-        for (std::size_t i = 0; i < e->arguments.size(); ++i) {
-            args.push_back(evaluate(e->arguments[i].get()));
+        for (std::size_t i = 0; i < evaluated.size(); ++i) {
+            const bool spread = i < e->spreadArguments.size() &&
+                                e->spreadArguments[i];
+            if (!spread) {
+                args.push_back(evaluated[i]);
+                continue;
+            }
+            if (evaluated[i].type == Value::Type::Array) {
+                for (std::size_t j = 0; j < evaluated[i].array->size(); ++j)
+                    args.push_back((*evaluated[i].array)[j]);
+            } else if (evaluated[i].type != Value::Type::Nil) {
+                runtimeError(e->span, "spread '...' requires an array");
+            }
         }
         return callValue(callee, args, e->span);
     }
@@ -5787,8 +5811,100 @@ Value Interpreter::evaluateBinary(const BinaryExpr& e) {
     Value left = evaluate(e.left.get());
     Value right = evaluate(e.right.get());
 
-    if (e.op == "==") return Value::makeBool(valuesEqual(left, right));
-    if (e.op == "!=") return Value::makeBool(!valuesEqual(left, right));
+    if (e.op == "==" || e.op == "!=" || e.op == "===" || e.op == "!==") {
+        bool equal = valuesEqual(left, right);
+        if (e.op == "===" || e.op == "!==") {
+            equal = left.type == right.type && equal;
+        }
+        return Value::makeBool(e.op == "==" || e.op == "===" ? equal : !equal);
+    }
+
+    if (e.op == "**") {
+        if (!isNumber(left) || !isNumber(right)) {
+            runtimeError(e.span, "'**' requires numeric values");
+        }
+        if (left.type == Value::Type::Int &&
+            right.type == Value::Type::Int) {
+            long long exact = 0;
+            if (opmath::integerPower(left.integer, right.integer, exact)) {
+                return Value::makeInt(exact);
+            }
+        }
+        return Value::makeFloat(std::pow(toDouble(left), toDouble(right)));
+    }
+
+    if (e.op == "in") {
+        if (right.type == Value::Type::Array) {
+            for (std::size_t i = 0; i < right.array->size(); ++i) {
+                if (valuesEqual((*right.array)[i], left)) {
+                    return Value::makeBool(true);
+                }
+            }
+            return Value::makeBool(false);
+        }
+        if (right.type == Value::Type::String) {
+            if (left.type != Value::Type::String) {
+                runtimeError(e.span, "operator 'in' expects a string on the left");
+            }
+            return Value::makeBool(right.text->find(*left.text) !=
+                                   std::string::npos);
+        }
+        runtimeError(e.span,
+                     "operator 'in' expects an array or string on the right");
+    }
+
+    if (e.op == "~=") {
+        if (right.type != Value::Type::String) {
+            runtimeError(e.span,
+                         "operator '~=' expects a string pattern on the right");
+        }
+        return Value::makeBool(
+            validation::matchesRegex(stringify(left), *right.text));
+    }
+
+    if (e.op == ".." || e.op == "..<") {
+        if (left.type != Value::Type::Int || right.type != Value::Type::Int) {
+            runtimeError(e.span, "range '..' expects integer bounds");
+        }
+        const long long start = left.integer;
+        const long long end = right.integer;
+        const bool ascending = start <= end;
+        // Unsigned subtraction avoids signed overflow for extreme bounds.
+        const unsigned long long distance = ascending
+            ? static_cast<unsigned long long>(end) -
+                  static_cast<unsigned long long>(start)
+            : static_cast<unsigned long long>(start) -
+                  static_cast<unsigned long long>(end);
+        if (distance >= 100000ULL) {
+            runtimeError(e.span, "range is too large (maximum 100000 values)");
+        }
+        const std::size_t count = static_cast<std::size_t>(distance) +
+            (e.op == ".." ? 1u : 0u);
+        std::shared_ptr<std::vector<Value> > out =
+            std::make_shared<std::vector<Value> >();
+        for (std::size_t i = 0; i < count; ++i) {
+            out->push_back(Value::makeInt(ascending
+                ? start + static_cast<long long>(i)
+                : start - static_cast<long long>(i)));
+        }
+        return Value::makeArray(out);
+    }
+
+    if (e.op == "&" || e.op == "|" || e.op == "^" || e.op == "<<" ||
+        e.op == ">>") {
+        if (left.type != Value::Type::Int || right.type != Value::Type::Int) {
+            runtimeError(e.span,
+                         std::string("operator '") + e.op +
+                             "' requires integers");
+        }
+        long long value = 0;
+        if (e.op == "&") value = left.integer & right.integer;
+        else if (e.op == "|") value = left.integer | right.integer;
+        else if (e.op == "^") value = left.integer ^ right.integer;
+        else value = opmath::shiftBits(left.integer, right.integer,
+                                       e.op == "<<");
+        return Value::makeInt(value);
+    }
 
     if (e.op == "+" &&
         (left.type == Value::Type::String || right.type == Value::Type::String)) {
@@ -5858,6 +5974,12 @@ Value Interpreter::evaluateUnary(const UnaryExpr& e) {
         if (operand.type == Value::Type::Int) return Value::makeInt(-operand.integer);
         if (operand.type == Value::Type::Float) return Value::makeFloat(-operand.number);
         runtimeError(e.span, "unary '-' requires a numeric value");
+    }
+    if (e.op == "~") {
+        if (operand.type != Value::Type::Int) {
+            runtimeError(e.span, "unary '~' requires an integer");
+        }
+        return Value::makeInt(~operand.integer);
     }
     runtimeError(e.span, "unknown unary operator '" + e.op + "'");
 }

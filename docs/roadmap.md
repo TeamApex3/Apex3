@@ -761,6 +761,21 @@ Shared algorithms live in `common/UrlUtils.h`, `common/RequestUtils.h`,
    The lessons are plain `.md` files only — deliberately **not** embedded and
    not added to `apex3 help`; the CLI's normal topic list stays unchanged.
 
+## Phase 41 — Operator extensions  ✅
+
+- ✅ New parser-level operators execute identically in the tree walker and VM:
+  right-associative `**` with a shared integer fast path and float overflow
+  fallback, strict `===`/`!==`, `in` (array membership / string substring),
+  `~=` (regex match), integer `..` / `..<` ranges (max 100000 elements,
+  ascending or descending), deterministic 64-bit bitwise and shift operators,
+  `|>` pipelines, spread call arguments, `fn?.()` optional calls, and `||=` /
+  `&&=` logical assignments that preserve the original value.
+- ✅ `??` / `??=` are now **nil-only**: `false`, `0` and `""` are real values.
+  Shared `common/OperatorMath.h` keeps exponent and shift behavior identical
+  across win64, win32 and POSIX; exact-output dual-engine parity tests were
+  added for every operator group and regression. 332 unit tests pass on all
+  three targets.
+
 ## Planned — Database system (decisions)
 
 Direction agreed after the system-driver fix: make driver *selection* smarter

@@ -27,12 +27,15 @@ enum Op : unsigned char {
     OP_GET_GLOBAL, OP_SET_GLOBAL, OP_DEFINE_GLOBAL,
     OP_GET_PROP, OP_GET_PROP_OPT, OP_SET_PROP, OP_GET_INDEX, OP_SET_INDEX,
     OP_GET_CLASS,
-    OP_ADD, OP_SUB, OP_MUL, OP_DIV, OP_MOD,
-    OP_NEGATE, OP_NOT, OP_TOBOOL,
-    OP_EQ, OP_NEQ, OP_LT, OP_LE, OP_GT, OP_GE,
+    OP_ADD, OP_SUB, OP_MUL, OP_DIV, OP_MOD, OP_POWER,
+    OP_NEGATE, OP_NOT, OP_TOBOOL, OP_BIT_NOT,
+    OP_EQ, OP_NEQ, OP_STRICT_EQ, OP_STRICT_NEQ,
+    OP_LT, OP_LE, OP_GT, OP_GE,
+    OP_IN, OP_MATCH, OP_RANGE, OP_RANGE_EXCLUSIVE,
+    OP_BIT_AND, OP_BIT_OR, OP_BIT_XOR, OP_SHIFT_LEFT, OP_SHIFT_RIGHT,
     OP_TYPEOF,
-    OP_JUMP, OP_JUMP_IF_FALSE, OP_JUMP_IF_TRUE,
-    OP_CLOSURE, OP_CALL, OP_NEW, OP_CLASS, OP_ARRAY,
+    OP_JUMP, OP_JUMP_IF_FALSE, OP_JUMP_IF_TRUE, OP_JUMP_IF_NIL,
+    OP_CLOSURE, OP_CALL, OP_CALL_SPREAD, OP_NEW, OP_CLASS, OP_ARRAY,
     OP_ECHO, OP_IMPORT, OP_RETURN, OP_CLOSE_UPVALUE,
     OP_THROW, OP_PUSH_HANDLER, OP_POP_HANDLER, OP_DEFER
 };
@@ -321,6 +324,10 @@ public:
     VmValue makeNamespace(const std::string& name);
     void addNamespaceField(VmValue& ns, const std::string& name, int arity,
                            VmNativeFn fn);
+
+    // Shared by OP_CALL and OP_CALL_SPREAD: invokes the callable at
+    // `calleePos` with `argc` values already on the stack above it.
+    void callCallable(const Span& span, std::size_t calleePos, int argc);
 
     [[noreturn]] void runtimeError(const Span& span, const std::string& message);
     [[noreturn]] void runtimeError(const Span& span, const char* code,

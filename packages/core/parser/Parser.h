@@ -53,17 +53,26 @@ private:
     // expressions
     ExprPtr expression();
     ExprPtr conditional();
+    ExprPtr pipeline();
     ExprPtr assignment();
     ExprPtr logicalOr();
     ExprPtr logicalAnd();
     ExprPtr equality();
+    ExprPtr bitwiseOr();
+    ExprPtr bitwiseXor();
+    ExprPtr bitwiseAnd();
+    ExprPtr shift();
     ExprPtr comparison();
+    ExprPtr range();
+    ExprPtr power();
     ExprPtr term();
     ExprPtr factor();
     ExprPtr unary();
     ExprPtr call();
     ExprPtr primary();
     std::vector<ExprPtr> parseArguments();
+    void parseArgumentsInto(std::vector<ExprPtr>& arguments,
+                            std::vector<bool>& spread);
 
     // helpers
     bool isAtEnd() const;

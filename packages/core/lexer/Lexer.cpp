@@ -64,14 +64,30 @@ const char* tokenTypeName(TokenType type) {
     case TokenType::Colon: return ":";
     case TokenType::Arrow: return "=>";
     case TokenType::EqualEqual: return "==";
+    case TokenType::StrictEqual: return "===";
     case TokenType::BangEqual: return "!=";
+    case TokenType::StrictBangEqual: return "!==";
     case TokenType::Less: return "<";
     case TokenType::LessEqual: return "<=";
     case TokenType::Greater: return ">";
     case TokenType::GreaterEqual: return ">=";
     case TokenType::AndAnd: return "&&";
     case TokenType::OrOr: return "||";
+    case TokenType::AndAndAssign: return "&&=";
+    case TokenType::OrOrAssign: return "||=";
     case TokenType::Bang: return "!";
+    case TokenType::Power: return "**";
+    case TokenType::MatchOp: return "~=";
+    case TokenType::Pipe: return "|>";
+    case TokenType::RangeInclusive: return "..";
+    case TokenType::RangeExclusive: return "..<";
+    case TokenType::BitAnd: return "&";
+    case TokenType::BitOr: return "|";
+    case TokenType::BitXor: return "^";
+    case TokenType::BitNot: return "~";
+    case TokenType::ShiftLeft: return "<<";
+    case TokenType::ShiftRight: return ">>";
+    case TokenType::Ellipsis: return "...";
     case TokenType::EndOfFile: return "end of file";
     }
     return "?";
@@ -266,7 +282,23 @@ void Lexer::scanToken() {
     case '[': add(TokenType::LeftBracket, start, pos_); return;
     case ']': add(TokenType::RightBracket, start, pos_); return;
     case ',': add(TokenType::Comma, start, pos_); return;
-    case '.': add(TokenType::Dot, start, pos_); return;
+    case '.':
+        if (peek() == '.' && peek(1) == '.') {
+            advance(); advance(); // consume the remaining two dots
+            add(TokenType::Ellipsis, start, pos_);
+            return;
+        }
+        if (peek() == '.') {
+            advance();
+            if (match('<')) {
+                add(TokenType::RangeExclusive, start, pos_);
+            } else {
+                add(TokenType::RangeInclusive, start, pos_);
+            }
+            return;
+        }
+        add(TokenType::Dot, start, pos_);
+        return;
     case ';': add(TokenType::Semicolon, start, pos_); return;
     case '+':
         if (match('=')) { add(TokenType::PlusAssign, start, pos_); return; }
@@ -277,6 +309,7 @@ void Lexer::scanToken() {
         add(TokenType::Minus, start, pos_);
         return;
     case '*':
+        if (match('*')) { add(TokenType::Power, start, pos_); return; }
         if (match('=')) { add(TokenType::StarAssign, start, pos_); return; }
         add(TokenType::Star, start, pos_);
         return;
@@ -300,8 +333,13 @@ void Lexer::scanToken() {
 
     case '=': {
         if (match('>')) { add(TokenType::Arrow, start, pos_); return; }
-        TokenType type = match('=') ? TokenType::EqualEqual : TokenType::Assign;
-        add(type, start, pos_);
+        if (match('=')) {
+            TokenType type = match('=') ? TokenType::StrictEqual
+                                        : TokenType::EqualEqual;
+            add(type, start, pos_);
+            return;
+        }
+        add(TokenType::Assign, start, pos_);
         return;
     }
     case '?': {
@@ -313,34 +351,51 @@ void Lexer::scanToken() {
         return;
     }
     case '!': {
-        TokenType type = match('=') ? TokenType::BangEqual : TokenType::Bang;
-        add(type, start, pos_);
+        if (match('=')) {
+            TokenType type = match('=') ? TokenType::StrictBangEqual
+                                        : TokenType::BangEqual;
+            add(type, start, pos_);
+            return;
+        }
+        add(TokenType::Bang, start, pos_);
         return;
     }
     case '<': {
+        if (match('<')) { add(TokenType::ShiftLeft, start, pos_); return; }
         TokenType type = match('=') ? TokenType::LessEqual : TokenType::Less;
         add(type, start, pos_);
         return;
     }
     case '>': {
+        if (match('>')) { add(TokenType::ShiftRight, start, pos_); return; }
         TokenType type = match('=') ? TokenType::GreaterEqual : TokenType::Greater;
         add(type, start, pos_);
         return;
     }
     case '&':
         if (match('&')) {
-            add(TokenType::AndAnd, start, pos_);
+            TokenType type = match('=') ? TokenType::AndAndAssign
+                                        : TokenType::AndAnd;
+            add(type, start, pos_);
             return;
         }
-        error(start, "unexpected character '&' (did you mean '&&'?)");
+        add(TokenType::BitAnd, start, pos_);
         return;
     case '|':
         if (match('|')) {
-            add(TokenType::OrOr, start, pos_);
+            TokenType type = match('=') ? TokenType::OrOrAssign
+                                        : TokenType::OrOr;
+            add(type, start, pos_);
             return;
         }
-        error(start, "unexpected character '|' (did you mean '||'?)");
+        if (match('>')) { add(TokenType::Pipe, start, pos_); return; }
+        add(TokenType::BitOr, start, pos_);
         return;
+    case '~':
+        if (match('=')) { add(TokenType::MatchOp, start, pos_); return; }
+        add(TokenType::BitNot, start, pos_);
+        return;
+    case '^': add(TokenType::BitXor, start, pos_); return;
 
     default:
         break;

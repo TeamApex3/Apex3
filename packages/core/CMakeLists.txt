@@ -17,6 +17,7 @@ add_library(apex3_core STATIC
     common/Process.cpp
     common/Sha1.cpp
     common/Mail.cpp
+    common/OperatorMath.h
     ast/Ast.h
     lexer/Lexer.cpp
     lexer/Lexer.h
