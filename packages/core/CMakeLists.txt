@@ -145,7 +145,8 @@ if(APEX3_WITH_MARIADB)
         # Build vendored MariaDB Connector/C statically (ships with the repo).
         set(WITH_UNIT_TESTS OFF CACHE BOOL "" FORCE)
         set(WITH_DYNCOL OFF CACHE BOOL "" FORCE)
-        set(WITH_EXTERNAL_ZLIB ON CACHE BOOL "" FORCE)
+        # Use bundled zlib for portability (no system zlib-dev dependency).
+        set(WITH_EXTERNAL_ZLIB OFF CACHE BOOL "" FORCE)
         set(WITH_CURL OFF CACHE BOOL "" FORCE)
         set(WITH_SSL OFF CACHE BOOL "" FORCE)
         set(WITH_MYSQLCOMPAT OFF CACHE BOOL "" FORCE)
