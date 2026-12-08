@@ -15,18 +15,13 @@ APX_TEST(embedded_docs_are_compiled_in) {
     APX_CHECK(embedded::readDoc("language", language));
     APX_CHECK(language.size() > 200);
     APX_CHECK(language.find("apex3") != std::string::npos);
+    // Namespace tables must name the real calls, not canonicalized globals.
+    APX_CHECK(language.find("db.") == std::string::npos);
 
     std::string security;
     APX_CHECK(embedded::readDoc("security", security));
     APX_CHECK(security.find("csrf.token()") != std::string::npos);
     APX_CHECK(security.find("ws-token") != std::string::npos);
-
-    std::string database;
-    APX_CHECK(embedded::readDoc("database", database));
-    APX_CHECK(database.find("db") != std::string::npos);
-    // The driver-discovery / CLI diagnostics docs must be the current ones.
-    APX_CHECK(database.find("apex3 db drivers") != std::string::npos);
-    APX_CHECK(database.find("tried ODBC drivers") != std::string::npos);
 
     // Herkese-acik baslik da dokuman gibi gomulur.
     std::string header;
@@ -37,7 +32,13 @@ APX_TEST(embedded_docs_are_compiled_in) {
     std::string byName;
     APX_CHECK(embedded::readDoc("doc_roadmap", byName));
     APX_CHECK(byName.size() > 200);
-    APX_CHECK(byName.find("system-driver hardening") != std::string::npos);
+    APX_CHECK(byName.find("Single-File Binary") != std::string::npos);
+
+    // The full API reference is shipped inside the binary as `help api-reference`.
+    std::string apiRef;
+    APX_CHECK(embedded::readDoc("api-reference", apiRef));
+    APX_CHECK(apiRef.find("373 benzersiz adres") != std::string::npos);
+    APX_CHECK(apiRef.find("`req.query`") != std::string::npos);
 }
 
 APX_TEST(embedded_unknown_topics_are_rejected) {
@@ -87,6 +88,11 @@ APX_TEST(embedded_examples_resolve_by_file_name) {
     APX_CHECK(extended.find("rate.limit(") != std::string::npos);
     APX_CHECK(extended.find("ws.broadcast(") != std::string::npos);
     APX_CHECK(extended.find("cron.every(") != std::string::npos);
+
+    std::string controlFlow;
+    APX_CHECK(embedded::readExample("control-flow", controlFlow));
+    APX_CHECK(controlFlow.find("for..of") != std::string::npos);
+    APX_CHECK(controlFlow.find("switch") != std::string::npos);
 
     // Bir dokuman ornek olarak istenemez.
     std::string text;

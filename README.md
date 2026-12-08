@@ -47,13 +47,24 @@ A server-side and **live** programming language and runtime embedded in HTML. Si
 - **`apex3 test`:** ✅ in-process runner for `*.test.apex3` files with `test.eq/ok/no/fail` assertions (both engines, no `std::system`) — `tests/apex3/`
 - **Language control flow:** ✅ `for (let x of arr)` and `switch`/`case`/`default` with `break`/`continue`, desugared in the parser so both engines stay identical — `examples/control-flow.apex3`
 - **Phase 35–38 — Canonical + live essentials:** ✅ 321 canonical `konu.eylem` addresses across 39 namespaces (legacy aliases and classic globals still work; every global now has a canonical address), `defer` frame-exit cleanup, `ws.on/emit/off` message events with a live `ws.apex3` frame hook, file-backed `cache.save/load`, live-system helpers (`qs.*`, `url.*`, `req.*` proxy metadata, `log.time*`, `net.json`, `cache.incr/expire`) — full reference: [docs/api-reference.md](docs/api-reference.md)
-- **Phase 40 — Sıralı eğitim seti:** ✅ 13 ders + plan (`docs/egitim/`), ilk **321 kanonik adres** sırayla ve alıştırmalarla öğretiliyor; yalnızca `.md` dosyaları, `apex3 help` içine girmez — [docs/egitim/00-egitim-plan.md](docs/egitim/00-egitim-plan.md)
+- **Phase 40 — Ordered tutorial set:** ✅ 13 lessons + plan (`docs/egitim/`), teaches the first **321 canonical addresses** in order with exercises; plain `.md` files only, not included in `apex3 help` — [docs/egitim/00-egitim-plan.md](docs/egitim/00-egitim-plan.md)
 - **Phase 42 — Operators + `konu.eylem` expansion:** ✅ 359 canonical addresses across 40 namespaces, including `regex.*`, AES-GCM/PBKDF2, URL/path/JSON helpers, safe file writes, DB upsert/count/exists and request/response utilities; both engines register and test every address — [docs/api-reference.md](docs/api-reference.md)
 - **Phase 44 — Canonical API expansion:** ✅ 42 canonical-only `konu.eylem` addresses added (401 total across 40 namespaces), registered and tested in both engines with dual-engine parity — [docs/api-reference.md](docs/api-reference.md)
 
 **348 unit tests, 0 errors** (win64, win32 **and POSIX/MSYS2 verified**; Linux + Windows CI via GitHub Actions); engine parity (VM ≡ tree) included.
 
 Details: [docs/roadmap.md](docs/roadmap.md), [docs/language.md](docs/language.md), [docs/database.md](docs/database.md), [docs/packages.md](docs/packages.md).
+
+## License
+
+Apex3 is source-available under the [Apex3 License](LICENSE):
+
+- ✅ Anyone (individuals and companies) can use, run, modify, and share Apex3.
+- ✅ You can build products/services with Apex3.
+- ❌ You may **not** sell, rebrand, or distribute Apex3 (or a modified version) as a different/competing product.
+- ✅ You **must** clearly state that it is Apex3 (or based on/includes Apex3).
+
+Third-party components keep their own licenses. See [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) and the notices under `third_party/`.
 
 ## Requirements
 

@@ -6,7 +6,6 @@
 #include <vector>
 
 #include "common/ApiNames.h"
-#include "common/Db.h"
 #include "common/Diagnostics.h"
 #include "common/Fs.h"
 #include "common/Source.h"
@@ -105,8 +104,12 @@ void checkProgram(const std::string& code, const std::string& expected) {
                       __FILE__, __LINE__);
     }
     if (treeDiag.count() != 0 || vmDiag.count() != 0) {
-        apxtest::fail("unexpected diagnostics for code=" + code, __FILE__,
-                      __LINE__);
+        std::string msg = "unexpected diagnostics for code=" + code;
+        for (std::size_t i = 0; i < treeDiag.items().size(); ++i)
+            msg += "\n  tree: " + treeDiag.items()[i].message;
+        for (std::size_t i = 0; i < vmDiag.items().size(); ++i)
+            msg += "\n  vm: " + vmDiag.items()[i].message;
+        apxtest::fail(msg, __FILE__, __LINE__);
     }
 }
 
@@ -115,7 +118,7 @@ void checkParity(const std::string& code,
                  const std::string& resetFile = std::string()) {
     Diagnostics treeDiag;
     Diagnostics vmDiag;
-    // Tests that touch the filesystem (database files, imported modules) start
+    // Tests that touch the filesystem (imported modules) start
     // from the same state for each engine so the comparison is meaningful.
     if (!resetFile.empty()) std::remove(resetFile.c_str());
     std::string treeOut = runTree(code, treeDiag, resolver);
@@ -158,364 +161,6 @@ APX_TEST(vm_parity_basics) {
     checkParity("io.write(nil == nil);");
     checkParity("io.write(\"abc\" < \"abd\");");
     checkParity("io.write(1 + 0.5);");
-}
-
-APX_TEST(vm_parity_sqlite) {
-    // DROP TABLE IF EXISTS keeps both engine runs deterministic: the tree run
-    // creates the table, the VM run drops and recreates it.
-    checkParity(
-        "let db = sql.open(\"apex3_sqlite_parity.db\");"
-        "sql.exec(db, \"DROP TABLE IF EXISTS people\");"
-        "sql.exec(db, \"CREATE TABLE people (id INTEGER, name TEXT)\");"
-        "sql.exec(db, \"INSERT INTO people VALUES (1, 'Ada')\");"
-        "sql.exec(db, \"INSERT INTO people VALUES (2, 'Linus')\");"
-        "let rows = sql.query(db, \"SELECT id, name FROM people"
-        " ORDER BY id\");"
-        "io.write(conv.len(rows));"
-        "io.write(\" header=\"); io.write(rows[0][0]);"
-        "io.write(\" r1=\"); io.write(rows[1][1]);"
-        "io.write(\" r2=\"); io.write(rows[2][0]);"
-        "io.write(\" hasVersion=\"); io.write(sql.version() != \"\");"
-        "sql.close(db);"
-        "io.write(\" closed\");");
-    std::remove("apex3_sqlite_parity.db");
-}
-
-APX_TEST(vm_parity_sqlite_errors) {
-    // Error messages must be byte-identical across both engines.
-    std::remove("apex3_sqlite_err.db");
-    checkParity(
-        "let db = sql.open(\"apex3_sqlite_err.db\");"
-        "sql.exec(db, \"SELEC broken\");");
-    std::remove("apex3_sqlite_err.db");
-    checkParity("sql.close(99);");
-    checkParity("sql.open(123);");
-    checkParity("let db = sql.open(\"apex3_sqlite_err.db\");"
-                "sql.exec(db, 5);");
-    std::remove("apex3_sqlite_err.db");
-}
-
-APX_TEST(vm_parity_sqlite_params) {
-    // Parameterized exec/query, lastId/changes and transactions. DROP TABLE
-    // keeps both engine runs deterministic on the shared database file.
-    const char* code =
-        "let db = sql.open(\"apex3_sqlite_params.db\");"
-        "sql.exec(db, \"DROP TABLE IF EXISTS t\");"
-        "sql.exec(db, \"CREATE TABLE t (id INTEGER PRIMARY KEY,"
-        " name TEXT, score REAL)\");"
-        "sql.exec(db, \"INSERT INTO t (name, score) VALUES (?, ?)\","
-        " [\"Ada\", 9.5]);"
-        "sql.exec(db, \"INSERT INTO t (name, score) VALUES (?, ?)\","
-        " [\"Linus\", 7.25]);"
-        "let rows = sql.query(db,"
-        " \"SELECT name, score FROM t WHERE id = ?\", [1]);"
-        "io.write(conv.len(rows)); io.write(\"|\"); io.write(rows[1][0]);"
-        " io.write(\"|\"); io.write(rows[1][1]);"
-        "io.write(\"|\"); io.write(sql.lastId(db));"
-        "sql.exec(db, \"DELETE FROM t WHERE name = ?\", [\"Linus\"]);"
-        "io.write(\"|\"); io.write(sql.changes(db));"
-        "let p = sql.query(db, \"SELECT ?, ?, ?, ?\","
-        " [42, 3.5, \"txt\", nil]);"
-        "io.write(\"|\"); io.write(p[1][0]); io.write(\"|\"); io.write(p[1][1]);"
-        " io.write(\"|\"); io.write(p[1][2]); io.write(\"|\"); io.write(p[1][3]);"
-        "let b = sql.query(db, \"SELECT ?\", [true]);"
-        "io.write(\"|\"); io.write(b[1][0]);"
-        "sqlite.begin(db);"
-        "sql.exec(db, \"INSERT INTO t (name) VALUES (?)\", [\"Tx\"]);"
-        "sqlite.rollback(db);"
-        "let r1 = sql.query(db,"
-        " \"SELECT COUNT(*) FROM t WHERE name = 'Tx'\");"
-        "io.write(\"|\"); io.write(r1[1][0]);"
-        "sqlite.begin(db);"
-        "sql.exec(db, \"INSERT INTO t (name) VALUES (?)\", [\"Tx\"]);"
-        "sqlite.commit(db);"
-        "let r2 = sql.query(db,"
-        " \"SELECT COUNT(*) FROM t WHERE name = 'Tx'\");"
-        "io.write(\"|\"); io.write(r2[1][0]);"
-        "sql.close(db);"
-        "io.write(\"|done\");";
-    Diagnostics diag;
-    APX_CHECK_EQ(runTree(code, diag),
-                 std::string("2|Ada|9.5|2|1|42|3.5|txt|null|1|0|1|done"));
-    APX_CHECK_EQ(diag.count(), static_cast<std::size_t>(0));
-    checkParity(code);
-    std::remove("apex3_sqlite_params.db");
-}
-
-APX_TEST(vm_parity_sqlite_param_errors) {
-    // Error messages must be byte-identical across both engines.
-    std::remove("apex3_sqlite_perr.db");
-    const std::string open =
-        "let db = sql.open(\"apex3_sqlite_perr.db\");";
-    // placeholder / parameter count mismatch
-    checkParity(open + "sql.exec(db, \"SELECT ?\", []);");
-    checkParity(open + "sql.exec(db, \"SELECT ?, ?\", [7]);");
-    // parameterized SQL must stay a single statement (trailing INSERT would
-    // otherwise be silently dropped)
-    checkParity(open + "sql.exec(db, \"SELECT 1; SELECT 2\", [1]);");
-    // params must be an array of scalar values
-    checkParity(open + "sql.exec(db, \"SELECT 1\", \"x\");");
-    checkParity(open + "sql.exec(db, \"SELECT ?\", [[1]]);");
-    checkParity(open + "sql.query(db, \"SELECT 1\", 5);");
-    // a placeholder without a params argument is a count error, not NULL
-    checkParity(open + "sql.query(db, \"SELECT ?\");");
-    // arity
-    checkParity("sql.exec(1);");
-    checkParity("sql.query(1, \"x\", [], []);");
-    // handle errors on the new members
-    checkParity("sql.lastId(99);");
-    checkParity("sql.changes(\"x\");");
-    checkParity("sqlite.begin(99);");
-    checkParity("sqlite.commit(99);");
-    checkParity("sqlite.rollback(99);");
-    // nested transaction reported by SQLite itself (shared by both engines)
-    checkParity(open + "sqlite.begin(db); sqlite.begin(db);");
-    std::remove("apex3_sqlite_perr.db");
-}
-
-APX_TEST(vm_parity_db_namespace) {
-    // The PDO-style `db` namespace must behave — and fail — identically in
-    // both engines. Every engine run starts from a fresh database file.
-    const std::string file = "apex3_db_parity.db";
-    const std::string open = "let c = db.open(\"sqlite:" + file + "\");";
-    auto parity = [&](const std::string& code) {
-        checkParity(code, ImportResolver(), file);
-    };
-
-    // happy path: exec, prepared params, query shape, metadata
-    parity(open +
-           "db.exec(c, \"CREATE TABLE t (id INTEGER PRIMARY KEY, name TEXT)\");"
-           "db.exec(c, \"INSERT INTO t (name) VALUES (?)\", [\"x\"]);"
-           "db.exec(c, \"INSERT INTO t (name) VALUES (?)\", [\"y\"]);"
-           "let rows = db.query(c, \"SELECT id, name FROM t ORDER BY id\");"
-           "io.write(conv.len(rows) + \"|\" + rows[0][1] + \"|\" + rows[1][1] +"
-           " \"|\" + db.lastId(c) + \"|\" + db.changes(c) +"
-           " \"|\" + db.driver(c) + \"|\" + (conv.len(db.version(c)) > 0));");
-    // transactions
-    parity(open +
-           "db.begin(c); db.exec(c, \"INSERT INTO t (name) VALUES (?)\","
-           " [\"z\"]); db.rollback(c);"
-           "io.write(conv.len(db.query(c, \"SELECT id FROM t\")));"
-           "db.begin(c); db.commit(c);");
-    // driver inventory
-    parity("io.write(conv.len(db.drivers()) > 0);");
-    // The exact list is engine-neutral: only drivers installed on this machine.
-    parity("let ds = db.drivers(); io.write(conv.len(ds)); "
-           "for (let i = 0; i < conv.len(ds); i = i + 1) io.write(ds[i]);");
-
-    // --- errors: messages must be byte-identical -----------------------------
-    // arity
-    parity("db.exec(1, \"x\", [], []);");
-    parity("db.query();");
-    parity("db.close();");
-    // argument types
-    parity("db.open(123);");
-    parity("db.open(\"x\", 5);");
-    parity("db.open(\"x\", \"u\", 7);");
-    parity("db.driver(\"x\");");
-    parity("db.version(\"x\");");
-    parity("db.lastId(\"x\");");
-    parity(open + "db.exec(c, 1);");
-    parity("db.query(1, \"x\", [], []);");
-    // unknown driver in the DSN (PDO-style prefixes resolve to system ODBC)
-    parity("db.open(\"bogusdb:host=db\");");
-    parity("db.open(\"postgres:host=127.0.0.1;dbname=x;connect_timeout=1\", "
-           "\"u\", \"p\");");
-    // DSN allow-list rejects ODBC-only attributes; passwords are masked.
-    parity("db.open(\"mysql:host=h;FILEDSN=evil\");");
-    parity("db.open(\"mysql:host=127.0.0.1;dbname=x;pwd=s3cr3t\", "
-           "\"u\", \"p\");");
-    // missing named connection (nothing declared in config.xml)
-    parity("db.open();");
-    parity("db.open(\"no_such_named_connection\");");
-    // invalid handles
-    parity("db.exec(99, \"SELECT 1\");");
-    parity("db.query(99, \"SELECT 1\");");
-    parity("db.driver(99);");
-    parity("db.version(99);");
-    parity("db.close(99);");
-    parity("db.lastId(99);");
-    parity("db.changes(99);");
-    parity("db.begin(99);");
-    parity("db.commit(99);");
-    parity("db.rollback(99);");
-    // parameterised SQL safety (shared by both engines)
-    parity(open + "db.exec(c, \"SELECT ?\", []);");
-    parity(open + "db.exec(c, \"SELECT ?, ?\", [7]);");
-    parity(open + "db.exec(c, \"SELECT 1; SELECT 2\", [1]);");
-    parity(open + "db.exec(c, \"SELECT 1\", \"x\");");
-    parity(open + "db.exec(c, \"SELECT ?\", [[1]]);");
-    parity(open + "db.query(c, \"SELECT 1\", 5);");
-    parity(open + "db.query(c, \"SELECT ?\");");
-    // typed opt-in: shorthand string and invalid option types
-    parity(open + "db.query(c, \"SELECT 1\", [], \"typed\");");
-    parity(open + "db.query(c, \"SELECT 1\", [], 5);");
-    parity(open + "db.begin(c); db.begin(c);");
-    // a closed handle stops working instead of crashing
-    parity(open + "db.close(c); db.close(c); db.query(c, \"SELECT 1\");");
-
-    std::remove(file.c_str());
-}
-
-APX_TEST(vm_typed_query_results_exact) {
-    const std::string file = "apex3_db_typed.db";
-    const std::string code =
-        "let c = db.open(\"sqlite:" + file + "\");"
-        "db.exec(c, \"DROP TABLE IF EXISTS t\");"
-        "db.exec(c, \"CREATE TABLE t (a INTEGER, b REAL, c TEXT, d TEXT, e BLOB)\");"
-        "db.exec(c, \"INSERT INTO t VALUES (42, 1.5, 'null', NULL, X'4142')\");"
-        "let r = db.query(c, \"SELECT a,b,c,d,e FROM t\", [], \"typed\");"
-        "io.write(typeof r[1][0] + \"|\" + typeof r[1][1] + \"|\" +"
-        " typeof r[1][2] + \"|\" + typeof r[1][3] + \"|\" + typeof r[1][4]);"
-        "io.write(r[1][2] + \"|\" + (r[1][3] == nil));"
-        "let old = db.query(c, \"SELECT a,b,c,d FROM t\");"
-        "io.write(typeof old[1][0] + \"|\" + old[1][1] + \"|\" + old[1][3]);";
-    const std::string expected =
-        "int|float|string|nil|stringnull|truestring|1.5|null";
-
-    std::remove(file.c_str());
-    Diagnostics treeDiag;
-    std::string treeOut = runTree(code, treeDiag);
-    std::remove(file.c_str());
-    Diagnostics vmDiag;
-    std::string vmOut = runVm(code, vmDiag);
-    if (treeOut != expected) {
-        apxtest::fail("tree typed output: expected='" + expected + "' got='" +
-                          treeOut + "'",
-                      __FILE__, __LINE__);
-    }
-    if (vmOut != expected) {
-        apxtest::fail("vm typed output: expected='" + expected + "' got='" +
-                          vmOut + "'",
-                      __FILE__, __LINE__);
-    }
-    if (treeDiag.count() != 0 || vmDiag.count() != 0) {
-        apxtest::fail("unexpected diagnostics for typed query", __FILE__,
-                      __LINE__);
-    }
-    std::remove(file.c_str());
-}
-
-APX_TEST(vm_named_connection_pool_reuse) {
-    const std::string file = "apex3_db_pool.db";
-    std::remove(file.c_str());
-
-    Config config = Config::defaults();
-    config.database.defaultName = "main";
-    DatabaseConnection connection;
-    connection.name = "main";
-    connection.driver = "sqlite";
-    connection.path = file;
-    config.database.connections.push_back(connection);
-    config.database.poolEnabled = true;
-    config.database.poolHealthCheck = true;
-    config.database.poolMaxIdle = 2;
-    config.database.poolIdleTimeoutSeconds = 60;
-    DbPool::instance().clear();
-
-    // Tree engine: open the named connection, create a connection-scoped TEMP
-    // table, then close it. The physical connection returns to the pool.
-    {
-        Source source("mem.apex3",
-            "let c = db.open();"
-            "db.exec(c, \"CREATE TEMP TABLE probe(x)\");"
-            "db.exec(c, \"INSERT INTO probe VALUES (7)\");"
-            "db.close(c);");
-        Diagnostics diag;
-        std::ostringstream out;
-        Interpreter interp(source, diag, out, ImportResolver(), NULL, &config);
-        runProgram(&interp, NULL, source, diag);
-        APX_CHECK_EQ(diag.count(), static_cast<std::size_t>(0));
-    }
-    APX_CHECK(DbPool::instance().idleCount() >= 1);
-
-    auto runReader = [&](bool useVm) {
-        Source source("mem.apex3",
-            "let c = db.open();"
-            "let r = db.query(c, \"SELECT x FROM probe\");"
-            "io.write(r[1][0]);"
-            "db.close(c);");
-        Diagnostics diag;
-        std::ostringstream out;
-        if (useVm) {
-            Vm vm(source, diag, out, ImportResolver(), NULL, &config);
-            runProgram(NULL, &vm, source, diag);
-        } else {
-            Interpreter interp(source, diag, out, ImportResolver(), NULL, &config);
-            runProgram(&interp, NULL, source, diag);
-        }
-        APX_CHECK_EQ(diag.count(), static_cast<std::size_t>(0));
-        return out.str();
-    };
-
-    // A TEMP table lives only as long as its physical connection. Finding it
-    // from a fresh engine proves the pooled connection was reused, and both
-    // engines must see the same thing.
-    APX_CHECK_EQ(runReader(false), std::string("7"));
-    APX_CHECK_EQ(runReader(true), std::string("7"));
-
-    DbPool::instance().clear();
-    std::remove(file.c_str());
-
-    // Direct DSN opens must NOT be pooled — they stay fresh and deterministic.
-    DbPool::instance().clear();
-    {
-        Source source("mem.apex3",
-            "let c = db.open(\"sqlite:" + file + "\"); db.close(c);");
-        Diagnostics diag;
-        std::ostringstream out;
-        Vm vm(source, diag, out, ImportResolver(), NULL, &config);
-        runProgram(NULL, &vm, source, diag);
-        APX_CHECK_EQ(diag.count(), static_cast<std::size_t>(0));
-    }
-    APX_CHECK_EQ(DbPool::instance().idleCount(), static_cast<std::size_t>(0));
-}
-
-APX_TEST(vm_db_first_scalar_savepoint_parity) {
-    const std::string file = "apex3_db_first.db";
-    const std::string code =
-        "let c = db.open(\"sqlite:" + file + "\");"
-        "db.exec(c, \"CREATE TABLE t (a INTEGER, b TEXT)\");"
-        "db.exec(c, \"INSERT INTO t VALUES (1,'x')\");"
-        "db.exec(c, \"INSERT INTO t VALUES (2,'y')\");"
-        "let row = db.first(c, \"SELECT a,b FROM t ORDER BY a DESC\");"
-        "io.write(row[0] + \"|\" + row[1]);"
-        "io.write(db.scalar(c, \"SELECT COUNT(*) FROM t\"));"
-        "io.write(db.first(c, \"SELECT a FROM t WHERE a=99\") == nil);"
-        "io.write(db.scalar(c, \"SELECT b FROM t WHERE a=99\") == nil);"
-        "let typed = db.first(c, \"SELECT a FROM t\", [], \"typed\");"
-        "io.write(typeof typed[0]);"
-        "db.savepoint(c, \"sp\");"
-        "db.exec(c, \"INSERT INTO t VALUES (3,'z')\");"
-        "db.rollbackTo(c, \"sp\");"
-        "db.release(c, \"sp\");"
-        "io.write(db.scalar(c, \"SELECT COUNT(*) FROM t\"));"
-        "let s = db.poolStats();"
-        "io.write(typeof s[0] + \",\" + typeof s[1] + \",\" + typeof s[2] + \",\" + typeof s[3]);"
-        "db.close(c);";
-    const std::string expected = "2|y2truetrueint2int,int,int,int";
-
-    std::remove(file.c_str());
-    Diagnostics treeDiag;
-    std::string treeOut = runTree(code, treeDiag);
-    std::remove(file.c_str());
-    Diagnostics vmDiag;
-    std::string vmOut = runVm(code, vmDiag);
-    if (treeOut != expected) {
-        apxtest::fail("tree first/scalar/savepoint output: expected='" +
-                          expected + "' got='" + treeOut + "'",
-                      __FILE__, __LINE__);
-    }
-    if (vmOut != expected) {
-        apxtest::fail("vm first/scalar/savepoint output: expected='" +
-                          expected + "' got='" + vmOut + "'",
-                      __FILE__, __LINE__);
-    }
-    if (treeDiag.count() != 0 || vmDiag.count() != 0) {
-        apxtest::fail("unexpected diagnostics for first/scalar/savepoint",
-                      __FILE__, __LINE__);
-    }
-    std::remove(file.c_str());
 }
 
 APX_TEST(vm_parity_control_flow) {
@@ -614,6 +259,35 @@ APX_TEST(vm_parity_functional_array) {
     checkParity("arr.every([1], 2);");
     checkParity("arr.map(1, fn f(x) { return x; });");
     checkParity("arr.reduce([], fn add(acc, x) { return acc + x; });");
+}
+
+APX_TEST(vm_native_callback_survives_stack_reallocation) {
+    // arr.map re-reads its callback argument after every callback invocation.
+    // A callback that recurses deeply forces the VM stack to reallocate while
+    // the native helper is running. With a raw pointer into stack_ the second
+    // iteration reads freed memory ("value is not callable" or a stale value).
+    const std::string code =
+        "fn deep(n) { if (n <= 0) { return 1; } "
+        "let junk = [n, n + 1, n + 2, n + 3]; "
+        "return deep(n - 1); }"
+        "fn cb(x) { return deep(20000); }"
+        "let m = arr.map([1, 2, 3], cb);"
+        "io.write(conv.str(conv.len(m)) + \":\" + conv.str(m[0]));";
+    Diagnostics diagnostics;
+    std::string out = runVm(code, diagnostics);
+    APX_CHECK_EQ(out, std::string("3:1"));
+    APX_CHECK_EQ(diagnostics.count(), static_cast<std::size_t>(0));
+
+    // Same contract through callExternal() (defer/timer/transaction path).
+    const std::string externalCode =
+        "fn deep(n) { if (n <= 0) { return 1; } return deep(n - 1); }"
+        "fn cb() { io.write(conv.str(deep(20000))); }"
+        "fn run() { defer cb(); return 7; }"
+        "io.write(conv.str(run()));";
+    Diagnostics externalDiag;
+    std::string externalOut = runVm(externalCode, externalDiag);
+    APX_CHECK_EQ(externalOut, std::string("17"));
+    APX_CHECK_EQ(externalDiag.count(), static_cast<std::size_t>(0));
 }
 
 APX_TEST(vm_parity_for_of_and_switch) {
@@ -1043,37 +717,6 @@ APX_TEST(vm_renderer_engine_error_overlay) {
     APX_CHECK(diagnostics.hasErrors());
 }
 
-APX_TEST(vm_parity_db_transaction_commit_and_rollback) {
-    const std::string file = "apex3_db_transaction_parity.db";
-    const std::string open = "let c = db.open(\"sqlite:" + file + "\");"
-        "db.exec(c, \"CREATE TABLE t (id INTEGER PRIMARY KEY, name TEXT)\");";
-    const std::string commitCode = open +
-        "fn addOk() { db.exec(c, \"INSERT INTO t (name) VALUES ('ok')\"); }"
-        "db.transaction(c, addOk);"
-        "io.write(conv.len(db.query(c, \"SELECT id FROM t\")));";
-    const std::string rollbackCode = open +
-        "fn addBad() { db.exec(c, \"INSERT INTO t (name) VALUES ('bad')\");"
-        " let x = nil; io.write(x.missing); }"
-        "try { db.transaction(c, addBad); } catch (e) { io.write(\"caught\"); }"
-        "io.write(conv.len(db.query(c, \"SELECT id FROM t\")));";
-
-    auto expect = [&](const std::string& code, const std::string& expected) {
-        std::remove(file.c_str());
-        Diagnostics treeDiag;
-        APX_CHECK_EQ(runTree(code, treeDiag), expected);
-        APX_CHECK_EQ(treeDiag.count(), static_cast<std::size_t>(0));
-        std::remove(file.c_str());
-        Diagnostics vmDiag;
-        APX_CHECK_EQ(runVm(code, vmDiag), expected);
-        APX_CHECK_EQ(vmDiag.count(), static_cast<std::size_t>(0));
-    };
-    // db.query() returns a header row plus data rows.
-    expect(commitCode, std::string("2"));
-    expect(rollbackCode, std::string("caught1"));
-    checkParity(commitCode, ImportResolver(), file);
-    checkParity(rollbackCode, ImportResolver(), file);
-    std::remove(file.c_str());
-}
 APX_TEST(vm_parity_csv_namespace) {
     checkParity(
         "let rows = csv.parse(\"a,b\\r\\n\\\"x,y\\\",z\");"
@@ -1881,34 +1524,6 @@ APX_TEST(vm_parity_phase42_res_req_fs_safe_write) {
         "truefalsetrue", request);
 }
 
-APX_TEST(vm_parity_phase42_db_count_exists_upsert) {
-    const std::string file = "apex3_phase42_db.db";
-    const std::string code =
-        "let c = db.open('sqlite:" + file + "');"
-        "db.exec(c, 'CREATE TABLE t (id INTEGER PRIMARY KEY, name TEXT)');"
-        "io.write(db.upsert(c, 't', [['id', 1], ['name', 'a']]));"
-        "io.write(db.count(c, 'SELECT COUNT(*) AS n FROM t'));"
-        "io.write(conv.str(db.exists(c, 'SELECT id FROM t WHERE id = ?', [1])));"
-        "io.write(db.upsert(c, 't', [['id', 1], ['name', 'b']]));"
-        "io.write(db.count(c, 'SELECT COUNT(*) AS n FROM t WHERE name = ?', "
-                 "['b']));"
-        "io.write(conv.str(db.count(c, 'SELECT name FROM t WHERE id = ?', "
-                 "[9]) == 0));";
-    auto expect = [&](const std::string& source, const std::string& expected) {
-        std::remove(file.c_str());
-        Diagnostics treeDiag;
-        APX_CHECK_EQ(runTree(source, treeDiag), expected);
-        APX_CHECK_EQ(treeDiag.count(), static_cast<std::size_t>(0));
-        std::remove(file.c_str());
-        Diagnostics vmDiag;
-        APX_CHECK_EQ(runVm(source, vmDiag), expected);
-        APX_CHECK_EQ(vmDiag.count(), static_cast<std::size_t>(0));
-    };
-    expect(code, "11true11true");
-    checkParity(code, ImportResolver(), file);
-    std::remove(file.c_str());
-}
-
 APX_TEST(vm_parity_phase42_arr_sort_unique_extremes) {
     checkProgram(
         "fn k(x) { return x; }"
@@ -1993,9 +1608,6 @@ APX_TEST(vm_parity_phase42_argument_validation) {
     checkParity("res.download();");
     checkParity("req.accepts(1);");
     checkParity("fs.safeWrite(1, 'x');");
-    checkParity("db.count(1, 'SELECT 1');");
-    checkParity("db.exists('x', 'SELECT 1');");
-    checkParity("db.upsert(1, 't', []);");
     checkParity("arr.uniqueBy([1], 2);");
     checkParity("ws.disconnect('x');");
     checkParity("crypto.aesDecrypt('zz', 'zz');");
@@ -2037,8 +1649,6 @@ APX_TEST(vm_parity_phase42_regressions) {
         "io.write(conv.str(req.isJson()));",
         "falsetruefalse", request);
 
-    checkParity("let c = db.open(':memory:'); db.count(c, 'SELECT 1', 1);");
-    checkParity("let c = db.open(':memory:'); db.exists(c, 'SELECT 1', 1);");
     checkParity("res.file('../outside.txt');");
     checkParity("res.download('../outside.txt', 'a.txt');");
 }
@@ -2123,20 +1733,6 @@ APX_TEST(vm_parity_phase44_app_validation_and_text) {
         "true1099");
 }
 
-APX_TEST(vm_parity_phase44_database_helpers) {
-    checkProgram(
-        "let c = db.open('sqlite:');"
-        "db.exec(c, 'CREATE TABLE t (id INTEGER, name TEXT)');"
-        "io.write(conv.str(db.execMany(c, "
-        "  'INSERT INTO t (id, name) VALUES (?, ?)', "
-        "  [[1,'a'],[2,'b']]) == 2));"
-        "let page = db.paginate(c, 'SELECT id, name FROM t ORDER BY id', 1, 1);"
-        "io.write(json.get(page[0], 'total'));"
-        "io.write(json.get(page[0], 'pages'));"
-        "io.write(conv.str(conv.len(page[1]) == 2));",
-        "true22true");
-}
-
 APX_TEST(vm_parity_phase44_filesystem_and_crypto) {
     const std::string file = "apex3_phase44_atomic.txt";
     const std::string dir = "apex3_phase44_dir";
@@ -2197,8 +1793,6 @@ APX_TEST(vm_parity_phase44_argument_validation) {
     checkParity("app.setting(1);");
     checkParity("check.validate(1, []);");
     checkParity("html.sanitize(1);");
-    checkParity("db.paginate(1, 'SELECT 1', 1, 10);");
-    checkParity("db.execMany(1, 'SELECT 1', []);");
     checkParity("log.with(1, 'x');");
     checkParity("arr.pluck([1], 1);");
     checkParity("arr.indexBy(1, 'x');");

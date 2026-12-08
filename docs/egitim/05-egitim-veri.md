@@ -1,6 +1,6 @@
-# 05 — JSON, CSV, XML
+# 05 - JSON, CSV, XML
 
-**Amaç:** yapılandırılmış veriyi okumak, yazmak ve dönüştürmek.
+**Goal:** yapılandırılmış veriyi okumak, yazmak ve dönüştürmek.
 
 ## 1. JSON nesnesi = `[anahtar,değer]` çiftleri
 
@@ -16,10 +16,10 @@ Bu gösterim sayesinde `arr.*` ve `json.*` aynı veri üzerinde çalışır.
 ## 2. JSON adresleri
 
 #### json
-| Adres | İmza | Amaç | Eski ad |
+| Address | Signature | Purpose | Legacy name |
 |---|---|---|---|
 | `json.del` | `(o, k)` | [anahtar,değer] nesnesinden alanı siler, bool döndürür | — |
-| `json.get` | `(o, k[, def])` | Alanın değerini veya verilirse varsayılanı döndürür | — |
+| `json.get` | `(o, k[, def])` | Alanın değerini veya verilirse defaultı döndürür | — |
 | `json.has` | `(o, k)` | [anahtar,değer] nesnesinde alan var mı, bool döndürür | — |
 | `json.keys` | `(o)` | Nesnenin tüm anahtarlarını dizi olarak döndürür | — |
 | `json.merge` | `(a, b)` | İki [anahtar,değer] nesnesini tek nesnede birleştirir | — |
@@ -43,7 +43,7 @@ io.write(json.get(nesneler[0], "ad") + "\n");
 ```
 
 #### csv
-| Adres | İmza | Amaç | Eski ad |
+| Address | Signature | Purpose | Legacy name |
 |---|---|---|---|
 | `csv.fromObjects` | `(objs)` | [anahtar,değer] nesnelerinden CSV metni üretir | — |
 | `csv.objects` | `(text)` | CSV metnini [anahtar,değer] nesneleri dizisine çevirir | — |
@@ -55,7 +55,7 @@ io.write(json.get(nesneler[0], "ad") + "\n");
 `xml.read(s)` bir düğüm ağacı döndürür; `xml.name`, `xml.text`, `xml.attr`, `xml.children`, `xml.get` ile gezinirsin.
 
 #### xml
-| Adres | İmza | Amaç | Eski ad |
+| Address | Signature | Purpose | Legacy name |
 |---|---|---|---|
 | `xml.attr` | `(node, k)` | XML düğümünün belirtilen özniteliğini döndürür | — |
 | `xml.children` | `(node)` | XML düğümünün alt düğümlerini döndürür | — |
@@ -64,7 +64,7 @@ io.write(json.get(nesneler[0], "ad") + "\n");
 | `xml.read` | `(s)` | XML metnini ayrıştırıp düğüm yapısı döndürür | — |
 | `xml.text` | `(node)` | XML düğümünün metin içeriğini döndürür | — |
 
-## 5. Çalışan örnek
+## 5. Çalışan example
 
 ```apex3
 <apex3>
@@ -79,12 +79,12 @@ io.write(xml.name(x) + " | " + xml.text(x) + " | " + xml.attr(x, "dil") + "\n");
 </apex3>
 ```
 
-## 6. Alıştırma
+## 6. Exercise
 
 Bir CSV metnini `csv.parse` ile satırlara ayır, `arr.map` ile her satırın ilk hücresini büyüt, `csv.stringify` ile geri yaz. (İpucu: `fn ilk(satir) { return text.upper(satir[0]); }`)
 
 <details>
-<summary>Çözüm</summary>
+<summary>Solution</summary>
 
 ```apex3
 <apex3>
@@ -96,6 +96,6 @@ io.write(csv.stringify(arr.map(satirlar, ilk)) + "\n");
 
 </details>
 
-## Sıradaki ders
+## Next lesson
 
-[Dosya ve yol](06-egitim-dosya.md) — `fs.*`, `path.*`, `upload.*`.
+[Files and paths](06-egitim-dosya.md) — `fs.*`, `path.*`, `upload.*`.

@@ -27,6 +27,11 @@ public:
                                 const std::string& body,
                                 const std::string& headerLines);
 
+    // Strict RFC 7230 chunked-body decoder. Returns false with a short reason
+    // for truncated bodies, invalid sizes and missing chunk terminators.
+    static bool decodeChunked(const std::string& raw, std::string& out,
+                              std::string& error);
+
     static bool downloadToFile(const std::string& url, const std::string& destPath,
                                std::string& error);
 };

@@ -1,48 +1,43 @@
-# Apex3 Eğitim Planı
+# Apex3 Learning Plan
 
-Bu klasör Apex3'ü **sırayla** öğreten dersleri içerir. Her ders bir öncekinin üzerine kurulur; son derste küçük bir uygulama yazarsın. Referans için [api-reference.md](../api-reference.md) ve [language.md](../language.md) durur; eğitim dosyaları ise "hangi adres, ne zaman, neden" sorusunu cevaplar.
+This folder contains lessons that teach Apex3 **in order**. Each lesson builds on the previous one; in the final lesson you write a small app. Use [api-reference.md](../api-reference.md) and [language.md](../language.md) as reference; the lesson files answer "which address, when, and why".
 
-## Nasıl çalışılır
+## How to use
 
-1. Dersi baştan sona oku.
-2. Örnek kodu `<apex3>...</apex3>` içine kopyalayıp `apex3 run dosya.apex3` ile çalıştır.
-3. Alıştırmayı **kendin yaz**, sonra çözüme bak.
-4. Takılırsan `apex3 help api` (401 adres) ve `apex3 lint dosya.apex3` (kanonik öneri) kullan.
+1. Read the lesson end to end.
+2. Copy the example into an `<apex3>...</apex3>` block and run it with `apex3 run file.apex3`.
+3. **Write the exercise yourself**, then check the solution.
+4. If you get stuck, use `apex3 help api` (401 addresses) and `apex3 lint file.apex3` (canonical hints).
 
-Bu dersler **yalnızca `docs/egitim/` klasöründeki `.md` dosyalarıdır**; `apex3 help` konu listesine girmez, CLI'ya gömülmez. Normal yardım olduğu gibi kalır.
+These lessons are **plain `.md` files under `docs/egitim/` only**; they are not included in `apex3 help` and are not embedded into the CLI. Normal help stays unchanged.
 
-## Dersler
+## Lessons
 
-| # | Ders | Namespace'ler | Adres |
+| # | Lesson | Namespaces | Addresses |
 |---:|---|---|---:|
-| 01 | [Başlangıç ve ilk çıktı](01-egitim-baslangic.md) | `io`, `conv`, `err` + gramer | 7 |
-| 02 | [Diziler ve test](02-egitim-dizi.md) | `arr`, `test` | 36 |
-| 03 | [Metin ve HTML](03-egitim-metin.md) | `text`, `html` | 26 |
-| 04 | [Sayılar](04-egitim-sayi.md) | `math` | 24 |
+| 01 | [Getting started and first output](01-egitim-baslangic.md) | `io`, `conv`, `err` + grammar | 7 |
+| 02 | [Arrays and testing](02-egitim-dizi.md) | `arr`, `test` | 36 |
+| 03 | [Text and HTML](03-egitim-metin.md) | `text`, `html` | 26 |
+| 04 | [Numbers](04-egitim-sayi.md) | `math` | 24 |
 | 05 | [JSON, CSV, XML](05-egitim-veri.md) | `json`, `csv`, `xml` | 19 |
-| 06 | [Dosya ve yol](06-egitim-dosya.md) | `fs`, `path`, `upload` | 24 |
-| 07 | [Zaman, zamanlayıcı, önbellek](07-egitim-zaman.md) | `clock`, `cron`, `cache` | 29 |
-| 08 | [Ağ ve URL](08-egitim-ag.md) | `net`, `url`, `qs`, `enc` | 19 |
-| 09 | [Güvenlik ve doğrulama](09-egitim-guvenlik.md) | `crypto`, `check`, `csrf` | 24 |
-| 10 | [Veritabanı](10-egitim-veritabani.md) | `db`, `sql` | 23 |
-| 11 | [Web: istek, yanıt, rota, oturum](11-egitim-web.md) | `req`, `res`, `route`, `sessions` | 45 |
-| 12 | [Canlı sistem: WebSocket, log, hız sınırı](12-egitim-canli.md) | `ws`, `log`, `rate` | 23 |
-| 13 | [Sistem ve yardımcılar](13-egitim-sistem.md) | `sys`, `app`, `vm`, `mail`, `i18n`, `tpl` | 22 |
-| | **Toplam** | **39 namespace** | **321** |
+| 06 | [Files and paths](06-egitim-dosya.md) | `fs`, `path`, `upload` | 24 |
+| 07 | [Time, scheduler, cache](07-egitim-zaman.md) | `clock`, `cron`, `cache` | 29 |
+| 08 | [Network and URL](08-egitim-ag.md) | `net`, `url`, `qs`, `enc` | 19 |
+| 09 | [Security and validation](09-egitim-guvenlik.md) | `crypto`, `check`, `csrf` | 24 |
+| 10 | [Web: request, response, routing, session](10-egitim-web.md) | `req`, `res`, `route`, `sessions` | 45 |
+| 11 | [Live system: WebSocket, log, rate limit](11-egitim-canli.md) | `ws`, `log`, `rate` | 23 |
+| 12 | [System and helpers](12-egitim-sistem.md) | `sys`, `app`, `vm`, `mail`, `i18n`, `tpl` | 22 |
+| | **Total** | **39 namespaces** | **321** |
 
-> **Phase 42 eki:** 38 yeni kanonik adres (`regex.*`, AES-GCM/PBKDF2, URL/yol/JSON
-> yardımcıları, güvenli dosya yazımı, DB upsert/count/exists ve istek/yanıt
-> yardımcıları) bu 13 derse eklenmedi; imza ve örnekler için
-> [API referansına](../api-reference.md) ve [dil referansı §5.8'e](../language.md#58-extended-konueylem-helpers)
-> bak. **Phase 44 eki:** 42 kanonik adres daha eklendi (eski ad yok); çalışma
-> zamanındaki güncel liste 40 namespace / 401 adrestir.
+> **Phase 42 addendum:** 38 new canonical addresses (`regex.*`, AES-GCM/PBKDF2, URL/path/JSON helpers, safe file writes, DB upsert/count/exists, and request/response helpers) were not added to these 13 lessons; for signatures and examples see the [API reference](../api-reference.md) and [language reference §5.8](../language.md#58-extended-konueylem-helpers).
+> **Phase 44 addendum:** 42 more canonical addresses were added (no legacy names); the current runtime list is 40 namespaces / 401 addresses.
 
-## Üç altın kural
+## Three golden rules
 
-1. **Çağrılabilir her şey `konu.eylem`**: `io.write`, `conv.len`, `req.query`.
-2. **Gramer API değil**: `if`, `for`, `return`, `defer`, `try/catch` anahtar kelimedir.
-3. **Eski adlar uyumluluk içindir**: `Write`, `str`, `len` çalışır ama yeni kod kanonik olur. `apex3 lint` hatırlatır.
+1. **Every callable is `subject.action`**: `io.write`, `conv.len`, `req.query`.
+2. **Grammar is not API**: `if`, `for`, `return`, `defer`, `try/catch` are keywords.
+3. **Legacy names are for compatibility**: `Write`, `str`, `len` still work, but new code should be canonical. `apex3 lint` reminds you.
 
-## İki motor kuralı
+## Two-engine rule
 
-Apex3'te tree (AST) ve VM (bayt kodu) motoru vardır. Bir API eklediğinde veya değiştirdiğinde **ikisi de aynı çıktıyı ve aynı hata metnini** vermek zorundadır. Testler bunu zaten denetler (**348 test, 0 hata**).
+Apex3 has a tree (AST) engine and a VM (bytecode) engine. When you add or change an API, **both must produce the same output and the same error text**. Tests already enforce this (**348 tests, 0 errors**).

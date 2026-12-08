@@ -1,6 +1,6 @@
-# 06 — Dosya ve yol
+# 06 - Files and Paths
 
-**Amaç:** yerel dosya sistemi üzerinde okuma/yazma, yol birleştirme ve yüklenen dosyaları işleme.
+**Goal:** yerel dosya sistemi üzerinde okuma/yazma, yol birleştirme ve yüklenen dosyaları işleme.
 
 ## 1. Okuma ve yazma
 
@@ -22,7 +22,7 @@ io.write(json.write(fs.readLines("not.txt")) + "\n");
 `fs.readJson(p)` ve `fs.writeJson(p, v)` doğrudan `[anahtar,değer]` yapısıyla çalışır (ders 05).
 
 #### fs
-| Adres | İmza | Amaç | Eski ad |
+| Address | Signature | Purpose | Legacy name |
 |---|---|---|---|
 | `fs.append` | `(p, data)` | Veriyi dosyanın sonuna ekler | `fs.appendFile` |
 | `fs.copy` | `(from, to)` | Dosyayı yeni yola kopyalar | — |
@@ -46,7 +46,7 @@ io.write(json.write(fs.readLines("not.txt")) + "\n");
 `path.join(a,b)` ayırıcıyı doğru koyar; `path.dir`, `path.base`, `path.ext`, `path.norm` parçaları ayıklar/normalleştirir.
 
 #### path
-| Adres | İmza | Amaç | Eski ad |
+| Address | Signature | Purpose | Legacy name |
 |---|---|---|---|
 | `path.base` | `(p)` | Yolun dosya adı bölümünü döndürür | `path.basename` |
 | `path.dir` | `(p)` | Yolun dizin bölümünü döndürür | `path.dirname` |
@@ -59,13 +59,13 @@ io.write(json.write(fs.readLines("not.txt")) + "\n");
 Multipart form alanları için `upload.has(name)`, `upload.info(name)`, `upload.save(name, dir)` kullanılır. Sunucu tarafında `req.file(k)` veri parçasını, `req.files()` tüm dosya adlarını verir (ders 11).
 
 #### upload
-| Adres | İmza | Amaç | Eski ad |
+| Address | Signature | Purpose | Legacy name |
 |---|---|---|---|
 | `upload.has` | `(name)` | İsimli yüklenmiş dosya parçası var mı, bool döndürür | — |
 | `upload.info` | `(name)` | Dosya adı, içerik türü ve boyut bilgisini döndürür | — |
 | `upload.save` | `(name, dir)` | Yüklenen dosyayı güvenli yükleme dizinine kaydeder | — |
 
-## 6. Çalışan örnek
+## 6. Çalışan example
 
 ```apex3
 <apex3>
@@ -80,12 +80,12 @@ fs.remove(dosya);
 </apex3>
 ```
 
-## 7. Alıştırma
+## 7. Exercise
 
 Geçici dizinde `gunluk.txt` oluştur; üç satır yaz (`fs.writeLines`), geri oku, satır sayısını `conv.len` ile yaz.
 
 <details>
-<summary>Çözüm</summary>
+<summary>Solution</summary>
 
 ```apex3
 <apex3>
@@ -98,6 +98,6 @@ fs.remove(p);
 
 </details>
 
-## Sıradaki ders
+## Next lesson
 
-[Zaman, zamanlayıcı, önbellek](07-egitim-zaman.md) — `clock.*`, `cron.*`, `cache.*`.
+[Time, scheduler, cache](07-egitim-zaman.md) — `clock.*`, `cron.*`, `cache.*`.

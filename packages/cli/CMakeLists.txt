@@ -1,5 +1,12 @@
-# apex3 CLI host — thin executable that links all packages
-add_executable(apex3 main.cpp)
+﻿# apex3 CLI host - modular command handlers, one binary.
+add_executable(apex3
+    main.cpp
+    cli_common.cpp
+    commands_lang.cpp
+    commands_dev.cpp
+    commands_pkg.cpp
+    commands_audit.cpp
+)
 if(APEX3_TARGET_WINDOWS)
     target_sources(apex3 PRIVATE "${CMAKE_BINARY_DIR}/apex3_assets.rc")
     add_dependencies(apex3 apex3_assets_refresh)
@@ -12,6 +19,7 @@ target_link_libraries(apex3 PRIVATE
 )
 
 target_include_directories(apex3 PRIVATE
+    "${CMAKE_CURRENT_SOURCE_DIR}"
     "${CMAKE_SOURCE_DIR}/include"
 )
 

@@ -35,3 +35,7 @@ desktop.ini
 *.db
 .apex3-cache/
 apex3_packages/
+
+# Local WiX tool cache
+.wix/
+

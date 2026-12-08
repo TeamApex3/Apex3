@@ -5,12 +5,14 @@
 
 #include "common/Fs.h"
 #include "common/Http.h"
+#include "common/Upload.h"
 #include "config/Config.h"
 #include "miniz.h"
 #include "server/HttpRequest.h"
 #include "server/HttpServer.h"
 #include "server/Router.h"
 #include "server/Security.h"
+#include "server/WebSocket.h"
 
 using namespace apex3;
 using namespace apex3::server;
@@ -98,6 +100,82 @@ APX_TEST(http_url_decode) {
     APX_CHECK_EQ(urlDecode("%20+%41"), std::string("  A"));
     APX_CHECK_EQ(urlDecode("plain"), std::string("plain"));
     APX_CHECK_EQ(urlDecode("%zz"), std::string("%zz")); // invalid passes through
+}
+
+// --------------------------------------------------------------- websockets
+
+APX_TEST(ws_known_opcodes) {
+    APX_CHECK(ws::isKnownOpcode(0x1));
+    APX_CHECK(ws::isKnownOpcode(0x2));
+    APX_CHECK(ws::isKnownOpcode(0x8));
+    APX_CHECK(ws::isKnownOpcode(0x9));
+    APX_CHECK(ws::isKnownOpcode(0xA));
+    APX_CHECK(!ws::isKnownOpcode(0x0)); // fragments are not accepted
+    APX_CHECK(!ws::isKnownOpcode(0x3));
+    APX_CHECK(!ws::isKnownOpcode(0xB));
+    APX_CHECK(!ws::isKnownOpcode(0xF));
+}
+
+APX_TEST(ws_text_frames_require_valid_utf8) {
+    APX_CHECK(ws::isValidUtf8(""));
+    APX_CHECK(ws::isValidUtf8("ascii \xC3\xA9 \xE2\x82\xAC \xF0\x9F\x98\x80"));
+    APX_CHECK(!ws::isValidUtf8("\x80"));               // stray continuation
+    APX_CHECK(!ws::isValidUtf8("\xC0\x80"));           // overlong NUL
+    APX_CHECK(!ws::isValidUtf8("\xE0\x80\x80"));       // overlong sequence
+    APX_CHECK(!ws::isValidUtf8("\xED\xA0\x80"));       // UTF-16 surrogate
+    APX_CHECK(!ws::isValidUtf8("\xF4\x90\x80\x80"));   // above U+10FFFF
+    APX_CHECK(!ws::isValidUtf8("\xC3"));               // truncated sequence
+}
+
+APX_TEST(static_paths_reject_windows_aliases_and_dotfiles) {
+    Config config = Config::defaults();
+    APX_CHECK(!isDeniedPath(config, "report.txt"));
+    APX_CHECK(isDeniedPath(config, "report.txt."));
+    APX_CHECK(isDeniedPath(config, "report.txt "));
+    APX_CHECK(isDeniedPath(config, "report.txt::$DATA"));
+    APX_CHECK(isDeniedPath(config, "sub/report.txt."));
+    APX_CHECK(isDeniedPath(config, ".env"));
+    APX_CHECK(isDeniedPath(config, ".hidden/report.txt"));
+}
+
+APX_TEST(upload_names_reject_windows_aliases_and_dotfiles) {
+    APX_CHECK_EQ(upload::safeFileName("report.txt"), std::string("report.txt"));
+    APX_CHECK_EQ(upload::safeFileName("dir\\..\\report.txt"),
+                 std::string("report.txt"));
+    APX_CHECK(upload::safeFileName("report.txt.").empty());
+    APX_CHECK(upload::safeFileName("report.txt ").empty());
+    APX_CHECK(upload::safeFileName("report.txt::$DATA").empty());
+    APX_CHECK(upload::safeFileName(".env").empty());
+
+    APX_CHECK(upload::relativeDir("uploads/2026"));
+    APX_CHECK(!upload::relativeDir("uploads."));
+    APX_CHECK(!upload::relativeDir("uploads "));
+    APX_CHECK(!upload::relativeDir("uploads:stream"));
+    APX_CHECK(!upload::relativeDir(".hidden"));
+}
+
+APX_TEST(ws_close_frames_require_valid_status_code) {
+    APX_CHECK(ws::isValidClosePayload("")); // no status code is allowed
+
+    std::string normal;
+    normal.push_back(static_cast<char>(0x03)); // 1000
+    normal.push_back(static_cast<char>(0xE8));
+    APX_CHECK(ws::isValidClosePayload(normal));
+    APX_CHECK(ws::isValidClosePayload(normal + "bye"));
+
+    std::string oneByte(1, '\0');
+    APX_CHECK(!ws::isValidClosePayload(oneByte));
+
+    std::string reserved;
+    reserved.push_back(static_cast<char>(0x03)); // 1005 (must not be sent)
+    reserved.push_back(static_cast<char>(0xED));
+    APX_CHECK(!ws::isValidClosePayload(reserved));
+
+    std::string appCode;
+    appCode.push_back(static_cast<char>(0x0B)); // 3000
+    appCode.push_back(static_cast<char>(0xB8));
+    APX_CHECK(ws::isValidClosePayload(appCode));
+    APX_CHECK(!ws::isValidClosePayload(appCode + std::string("\xFF", 1)));
 }
 
 // ------------------------------------------------------------------- routing

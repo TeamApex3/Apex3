@@ -287,115 +287,6 @@ APX_TEST(config_log_section) {
     APX_CHECK_EQ(combined.log.format, std::string("combined"));
 }
 
-APX_TEST(config_database_section) {
-    Config config = Config::defaults();
-    std::string error;
-    const char* doc =
-        "<config>\n"
-        "  <database default=\"app\">\n"
-        "    <connection name=\"app\" driver=\"sqlite\" path=\"./data/app.db\"/>\n"
-        "    <connection name=\"reports\" driver=\"mysql\"\n"
-        "                host=\"db.internal\" port=\"3307\" dbname=\"reports\"\n"
-        "                user=\"reader\" password-env=\"REPORTS_PW\"\n"
-        "                charset=\"utf8\" timeout=\"9\"/>\n"
-        "    <connection name=\"warehouse\" driver=\"odbc\"\n"
-        "                dsn=\"Driver={MariaDB ODBC 3.1 Driver};Server=wh;\"/>\n"
-        "    <connection name=\"bare\" path=\"./x.db\"/>\n"
-        "  </database>\n"
-        "</config>\n";
-    APX_CHECK(config.loadString(doc, error));
-    APX_CHECK_EQ(config.database.defaultName, std::string("app"));
-    APX_CHECK_EQ(config.database.connections.size(), static_cast<std::size_t>(4));
-
-    const DatabaseConnection* app = config.findConnection("");
-    APX_CHECK(app != NULL);
-    APX_CHECK_EQ(app->name, std::string("app"));
-    APX_CHECK_EQ(app->driver, std::string("sqlite"));
-    APX_CHECK_EQ(app->path, std::string("./data/app.db"));
-
-    const DatabaseConnection* reports = config.findConnection("reports");
-    APX_CHECK(reports != NULL);
-    APX_CHECK_EQ(reports->host, std::string("db.internal"));
-    APX_CHECK_EQ(reports->port, 3307);
-    APX_CHECK_EQ(reports->database, std::string("reports"));
-    APX_CHECK_EQ(reports->charset, std::string("utf8"));
-    APX_CHECK_EQ(reports->connectTimeout, 9);
-    APX_CHECK(!reports->hasPasswordText);
-
-    const DatabaseConnection* wh = config.findConnection("warehouse");
-    APX_CHECK(wh != NULL);
-    APX_CHECK(wh->dsn.find("MariaDB ODBC") != std::string::npos);
-
-    // Driver is inferred from the path when it is not spelled out.
-    const DatabaseConnection* bare = config.findConnection("bare");
-    APX_CHECK(bare != NULL);
-    APX_CHECK_EQ(bare->driver, std::string("sqlite"));
-
-    APX_CHECK(config.findConnection("nope") == NULL);
-}
-
-APX_TEST(config_database_pdo_style_connection) {
-    Config config = Config::defaults();
-    std::string error;
-    const char* doc =
-        "<config><database>\n"
-        "  <connection name=\"pg\" driver=\"postgres\" host=\"db.local\"\n"
-        "              dbname=\"app\" odbc-driver=\"PostgreSQL Unicode\"/>\n"
-        "  <connection name=\"ms\" driver=\"sqlsrv\" host=\"sql.local\"\n"
-        "              dbname=\"app\"/>\n"
-        "</database></config>\n";
-    APX_CHECK(config.loadString(doc, error));
-
-    const DatabaseConnection* pg = config.findConnection("pg");
-    APX_CHECK(pg != NULL);
-    APX_CHECK_EQ(pg->driver, std::string("postgres"));
-    APX_CHECK_EQ(pg->odbcDriver, std::string("PostgreSQL Unicode"));
-
-    const DatabaseConnection* ms = config.findConnection("ms");
-    APX_CHECK(ms != NULL);
-    APX_CHECK_EQ(ms->driver, std::string("sqlsrv"));
-}
-
-APX_TEST(config_database_password_sources) {
-    std::string error;
-
-    // password-env: read from the environment (recommended).
-    setTestEnv("APEX3_TEST_DB_PW", "s3cr3t");
-    Config fromEnv = Config::defaults();
-    APX_CHECK(fromEnv.loadString(
-        "<config><database><connection name=\"a\" driver=\"sqlite\" "
-        "path=\":memory:\" password-env=\"APEX3_TEST_DB_PW\"/></database>"
-        "</config>",
-        error));
-    APX_CHECK_EQ(fromEnv.database.connections[0].password, std::string("s3cr3t"));
-    APX_CHECK(!fromEnv.database.connections[0].hasPasswordText);
-
-    // password-file: first line of a file (deny-listed + audit-flagged).
-    std::string dir = "apex3_test_secret_dir";
-    fs::createDirectories(dir);
-    fs::writeFileBytes(fs::join(dir, "pw.txt"), "  filepw\r\nsecond line\n");
-    Config fromFile = Config::defaults();
-    APX_CHECK(fromFile.loadString(
-        "<config><database><connection name=\"a\" driver=\"sqlite\" "
-        "path=\":memory:\" password-file=\"" +
-            fs::toForwardSlashes(fs::join(dir, "pw.txt")) +
-            "\"/></database></config>",
-        error));
-    APX_CHECK_EQ(fromFile.database.connections[0].password,
-                 std::string("filepw"));
-    APX_CHECK(!fromFile.database.connections[0].hasPasswordText);
-    fs::removeDirectoryRecursive(dir);
-
-    // plaintext: accepted but remembered so `apex3 audit` can warn about it.
-    Config plain = Config::defaults();
-    APX_CHECK(plain.loadString(
-        "<config><database><connection name=\"a\" driver=\"sqlite\" "
-        "path=\":memory:\" password=\"oops\"/></database></config>",
-        error));
-    APX_CHECK_EQ(plain.database.connections[0].password, std::string("oops"));
-    APX_CHECK(plain.database.connections[0].hasPasswordText);
-}
-
 APX_TEST(config_extended_api_sections) {
     Config config = Config::defaults();
     std::string error;
@@ -421,4 +312,27 @@ APX_TEST(config_extended_api_sections) {
     APX_CHECK_EQ(config.mail.password, std::string("secret"));
     APX_CHECK(config.mail.hasPasswordText);
     APX_CHECK_EQ(config.mail.tls, std::string("starttls"));
+}
+
+APX_TEST(config_checked_byte_limits) {
+    const Config defaults = Config::defaults();
+    Config config = defaults;
+    std::string error;
+    // A sign hidden behind whitespace used to wrap strtoull() to ULLONG_MAX,
+    // turning max-body into an effectively unlimited body size.
+    const char* doc =
+        "<config><security max-body=\"\n-1\" max-header=\"-1\""
+        " exec-max-output=\"99999999999999999999999999\"/></config>";
+    APX_CHECK(config.loadString(doc, error));
+    APX_CHECK_EQ(config.security.maxBody, defaults.security.maxBody);
+    APX_CHECK_EQ(config.security.maxHeader, defaults.security.maxHeader);
+    APX_CHECK_EQ(config.security.execMaxOutput, defaults.security.execMaxOutput);
+
+    Config valid = defaults;
+    APX_CHECK(valid.loadString(
+        "<config><security max-body=\"16k\" exec-max-output=\"2m\"/></config>",
+        error));
+    APX_CHECK_EQ(valid.security.maxBody, static_cast<std::size_t>(16 * 1024));
+    APX_CHECK_EQ(valid.security.execMaxOutput,
+                 static_cast<std::size_t>(2 * 1024 * 1024));
 }

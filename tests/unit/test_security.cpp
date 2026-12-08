@@ -219,6 +219,20 @@ APX_TEST(security_live_socket_origin_and_token) {
     config.security.wsOrigin = "https://app.test";
     APX_CHECK(isAllowedWsOrigin(config, "https://app.test/page",
                                 "127.0.0.1:8080"));
+    // An entry that pins a scheme must not accept the same authority over a
+    // different scheme.
+    APX_CHECK(!isAllowedWsOrigin(config, "http://app.test",
+                                 "127.0.0.1:8080"));
+}
+
+APX_TEST(security_glob_match_wildcards) {
+    // Multiple stars and '?' must work together; '*' never crosses '/'.
+    APX_CHECK(globMatch("*?*", "ab/c"));
+    APX_CHECK(globMatch("a*b*c", "aXXbYYc"));
+    APX_CHECK(!globMatch("a*b", "a/b/c"));
+    APX_CHECK(globMatch("a?c", "abc"));
+    APX_CHECK(globMatch("*.inc", "secret.inc"));
+    APX_CHECK(!globMatch("*.inc", "dir/secret.inc"));
 }
 
 APX_TEST(security_csp_nonce_applies_only_to_own_scripts) {

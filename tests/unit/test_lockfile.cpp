@@ -1,6 +1,7 @@
 #include "test_framework.h"
 
 #include "Lockfile.h"
+#include "PackageManager.h"
 
 using namespace apex3;
 
@@ -29,4 +30,10 @@ APX_TEST(lockfile_wrong_root_fails) {
     std::string error;
     APX_CHECK(!Lockfile::parse("<nope/>", lock, error));
     APX_CHECK(!error.empty());
+}
+
+APX_TEST(lockfile_hash_matching_is_case_insensitive_and_fail_closed) {
+    APX_CHECK(PackageManager::sha256Matches("", "anything"));
+    APX_CHECK(PackageManager::sha256Matches("DEADBEEF", "deadbeef"));
+    APX_CHECK(!PackageManager::sha256Matches("deadbeef", "cafebabe"));
 }

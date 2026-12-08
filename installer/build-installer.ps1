@@ -110,6 +110,8 @@ foreach ($Target in $Targets) {
         }
     }
     Copy-Item -Force -Path (Join-Path $Root "README.md") -Destination $Stage
+    if (Test-Path (Join-Path $Root "LICENSE")) { Copy-Item -Force -Path (Join-Path $Root "LICENSE") -Destination $Stage }
+    if (Test-Path (Join-Path $Root "THIRD_PARTY_NOTICES.md")) { Copy-Item -Force -Path (Join-Path $Root "THIRD_PARTY_NOTICES.md") -Destination $Stage }
     Copy-Item -Force -Path (Join-Path $Root "installer\install.ps1") -Destination $Stage
     Copy-Item -Force -Path (Join-Path $Root "installer\uninstall.ps1") -Destination $Stage
     Copy-Item -Force -Path (Join-Path $Root "installer\Install.cmd") -Destination $Stage
@@ -197,7 +199,7 @@ foreach ($Target in $Targets) {
         exit 1
     }
     foreach ($required in @("bin\apex3.exe", "bin\apackage.exe", "install.ps1", "uninstall.ps1",
-                            "Install.cmd", "README.md", "VERSION", "ARCH",
+                            "Install.cmd", "README.md", "LICENSE", "THIRD_PARTY_NOTICES.md", "VERSION", "ARCH",
                             "Apex3_logo.ico", "docs\database.md",
                             "examples\db-config.apex3",
                             "include\apex3\apex3.h")) {

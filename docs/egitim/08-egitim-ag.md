@@ -1,6 +1,6 @@
-# 08 — Ağ ve URL
+# 08 - Network and URL
 
-**Amaç:** HTTP isteği yapmak, URL/sorgu dizesi kurmak, veriyi kodlamak.
+**Goal:** HTTP isteği yapmak, URL/sorgu dizesi kurmak, veriyi kodlamak.
 
 ## 1. HTTP
 
@@ -11,7 +11,7 @@
 Başlıklar `[["Ad", "Değer"], ...]` biçimindedir — tıpkı JSON nesnesi gibi.
 
 #### net
-| Adres | İmza | Amaç | Eski ad |
+| Address | Signature | Purpose | Legacy name |
 |---|---|---|---|
 | `net.del` | `(url[, body[, headers]])` | DELETE isteği gönderip [durum, gövde] döndürür | `http.delete` |
 | `net.download` | `(url, path)` | URL içeriğini belirtilen dosyaya indirir | — |
@@ -33,15 +33,15 @@ io.write(json.get(p, "ad") + "\n");
 io.write(qs.stringify(p) + "\n");
 ```
 
-Dikkat: `req.query(k)` (ders 11) değeri URL-decode ederek verir; bu, `qs.parse` ile aynı kuraldır.
+Notes: `req.query(k)` (ders 11) değeri URL-decode ederek verir; bu, `qs.parse` ile aynı kuraldır.
 
 #### url
-| Adres | İmza | Amaç | Eski ad |
+| Address | Signature | Purpose | Legacy name |
 |---|---|---|---|
 | `url.build` | `(pairs)` | [anahtar,değer] çiftlerinden URL sorgu dizesi üretir | — |
 | `url.parse` | `(s)` | URL dizesini bileşenlerine ayırır | — |
 #### qs
-| Adres | İmza | Amaç | Eski ad |
+| Address | Signature | Purpose | Legacy name |
 |---|---|---|---|
 | `qs.parse` | `(s)` | Ham sorgu dizesini [anahtar,değer] çiftlerine çevirir | — |
 | `qs.stringify` | `(pairs)` | [anahtar,değer] çiftlerinden sorgu dizesi üretir | — |
@@ -51,7 +51,7 @@ Dikkat: `req.query(k)` (ders 11) değeri URL-decode ederek verir; bu, `qs.parse`
 `enc.url` / `enc.unurl` yüzde kodlama, `enc.b64` / `enc.unb64` Base64, `enc.hex` / `enc.unhex` onaltılık dönüşüm yapar.
 
 #### enc
-| Adres | İmza | Amaç | Eski ad |
+| Address | Signature | Purpose | Legacy name |
 |---|---|---|---|
 | `enc.b64` | `(s)` | Metni Base64 olarak kodlar | `crypto.base64Encode` |
 | `enc.hex` | `(s)` | Metni onaltılık (hex) dizeye çevirir | `encoding.hex` |
@@ -60,7 +60,7 @@ Dikkat: `req.query(k)` (ders 11) değeri URL-decode ederek verir; bu, `qs.parse`
 | `enc.unurl` | `(s)` | Yüzde ile kodlanmış URL dizesini çözümler | `encoding.urlDecode` |
 | `enc.url` | `(s)` | Metni URL güvenli biçime kodlar | `encoding.urlEncode` |
 
-## 4. Çalışan örnek
+## 4. Çalışan example
 
 ```apex3
 <apex3>
@@ -73,12 +73,12 @@ io.write(enc.unb64(enc.b64("merhaba")) + "\n");
 </apex3>
 ```
 
-## 5. Alıştırma
+## 5. Exercise
 
 `"a=1&b=2&a=3"` sorgusunu `qs.parse` ile çöz, `json.keys` ile anahtarları yaz, `url.build` ile geri kur.
 
 <details>
-<summary>Çözüm</summary>
+<summary>Solution</summary>
 
 ```apex3
 <apex3>
@@ -90,6 +90,6 @@ io.write(url.build(p) + "\n");
 
 </details>
 
-## Sıradaki ders
+## Next lesson
 
-[Güvenlik ve doğrulama](09-egitim-guvenlik.md) — `crypto.*`, `check.*`, `csrf.*`.
+[Security and validation](09-egitim-guvenlik.md) — `crypto.*`, `check.*`, `csrf.*`.

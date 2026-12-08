@@ -1,0 +1,71 @@
+<!DOCTYPE html>
+<apex3>
+// Regression coverage for audit fixes: checked arithmetic, const scoping,
+// strict JSON, constructor spread and timer argument validation.
+
+fn mustFail(callback) {
+    let failed = false;
+    try { callback(); } catch (e) { failed = true; }
+    test.ok(failed);
+}
+fn badLeadingZero() { json.parse('01'); }
+fn badPlusSign() { json.parse('+1'); }
+fn badSurrogate() { json.parse('"\\uD800"'); }
+fn badControl() { json.parse('"a\nb"'); }
+fn badTimerCallback() { setTimeout(1, 0); }
+fn badTimerDelay() { setTimeout(fnNoop, "0"); }
+fn badTimeCallback() { time.setTimeout(1, 0); }
+fn badCronCallback() { cron.every("1s", 1); }
+fn fnNoop() { }
+
+// Integer literals keep full int64 precision; overflowing operations fall back
+// to double instead of invoking signed-overflow UB.
+test.eq(9223372036854775807, 9223372036854775807);
+test.ok(9223372036854775807 + 1 > 0);
+test.ok((-9223372036854775807 - 1) / -1 > 0);
+test.eq((-9223372036854775807 - 1) % -1, 0);
+test.ok(-(-9223372036854775807 - 1) > 0);
+
+// const is immutable in both engines and scoped locals shadow outer constants.
+const outer = 1;
+{
+    let outer = 2;
+    test.eq(outer, 2);
+}
+test.eq(outer, 1);
+fn readConst() { const inner = 7; return inner; }
+test.eq(readConst(), 7);
+{
+    const blockConst = 3;
+    test.eq(blockConst, 3);
+}
+
+// Strict JSON: surrogate pairs, escaped keys, no leading zeros / plus signs /
+// lone surrogates / raw control characters.
+test.eq(conv.len(json.parse('"\\uD83D\\uDE00"')), 4);
+test.eq(json.parse('{"a\\u0062":5}')[0][0], "ab");
+mustFail(badLeadingZero);
+mustFail(badPlusSign);
+mustFail(badSurrogate);
+mustFail(badControl);
+
+// `new Foo(...xs)` expands arrays just like ordinary calls.
+class Point {
+    fn __construct(x, y) { this.x = x; this.y = y; }
+}
+let coords = [3, 4];
+let p = new Point(...coords);
+test.eq(p.x, 3);
+test.eq(p.y, 4);
+let mixed = new Point(1, ...[9]);
+test.eq(mixed.x, 1);
+test.eq(mixed.y, 9);
+
+// Timer helpers reject non-callable callbacks and non-integer delays.
+mustFail(badTimerCallback);
+mustFail(badTimerDelay);
+mustFail(badTimeCallback);
+mustFail(badCronCallback);
+
+io.write("PASS hardening");
+</apex3>

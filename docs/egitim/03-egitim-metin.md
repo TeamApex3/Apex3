@@ -1,6 +1,6 @@
-# 03 — Metin ve HTML
+# 03 - Text and HTML
 
-**Amaç:** `text.*` ile metin parçalama/dönüştürme, `html.*` ile çıktıyı güvenli hale getirme.
+**Goal:** `text.*` ile metin parçalama/dönüştürme, `html.*` ile çıktıyı güvenli hale getirme.
 
 ## 1. Metin = dizi değil, ama dizi gibi davranır
 
@@ -33,7 +33,7 @@ io.write(text.join(buyukler, "-") + "\n");   // ALI-VELI-AYSE
 ## 4. Tam adres listesi
 
 #### text
-| Adres | İmza | Amaç | Eski ad |
+| Address | Signature | Purpose | Legacy name |
 |---|---|---|---|
 | `text.camel` | `(s)` | Metni camelCase biçimine çevirir | `string.camel` |
 | `text.count` | `(s, needle)` | Alt dizenin metinde geçme sayısını döndürür | — |
@@ -44,7 +44,7 @@ io.write(text.join(buyukler, "-") + "\n");   // ALI-VELI-AYSE
 | `text.lines` | `(s)` | Metni satır dizisine böler | `string.lines` |
 | `text.lower` | `(s)` | Metni küçük harfe çevirir | `string.lower` |
 | `text.match` | `(s, regex)` | Düzenli ifadeyle eşleşen alt dizilerin listesini döndürür | — |
-| `text.pad` | `(s, len[, fill])` | Metni verilen uzunluğa doldurur; varsayılan dolgu boşluktur | `string.padLeft`, `string.padRight` |
+| `text.pad` | `(s, len[, fill])` | Metni verilen uzunluğa doldurur; default dolgu boşluktur | `string.padLeft`, `string.padRight` |
 | `text.pos` | `(s, needle)` | Alt dizenin ilk konumunu, yoksa -1 döndürür | `string.indexOf` |
 | `text.repeat` | `(s, n)` | Metni n kez tekrarlar | `string.repeat` |
 | `text.replace` | `(s, from, to)` | Tüm 'from' oluşumlarını 'to' ile değiştirir | `string.replace` |
@@ -60,7 +60,7 @@ io.write(text.join(buyukler, "-") + "\n");   // ALI-VELI-AYSE
 | `text.upper` | `(s)` | Metni büyük harfe çevirir | `string.upper` |
 | `text.words` | `(s)` | Metni sözcük dizisine böler | `string.words` |
 #### html
-| Adres | İmza | Amaç | Eski ad |
+| Address | Signature | Purpose | Legacy name |
 |---|---|---|---|
 | `html.attr` | `(s)` | Metni HTML öznitelik değeri için kaçışlar | `string.htmlAttr` |
 | `html.escape` | `(s)` | Metni HTML gövdesi için kaçışlar | `string.html` |
@@ -77,7 +77,7 @@ io.write("<input value='" + html.attr(adi) + "'>");
 </apex3>
 ```
 
-## 6. Çalışan örnek
+## 6. Çalışan example
 
 ```apex3
 <apex3>
@@ -93,12 +93,12 @@ io.write(html.escape("<b>x</b>") + "\n");
 </apex3>
 ```
 
-## 7. Alıştırma
+## 7. Exercise
 
-`"a,b,c"` metnini parçala, `arr.map` ile her parçayı büyüt, `text.join` ile `-` ayıracıyla birleştir. Beklenen: `A-B-C`.
+`"a,b,c"` metnini parçala, `arr.map` ile her parçayı büyüt, `text.join` ile `-` ayıracıyla birleştir. Expected: `A-B-C`.
 
 <details>
-<summary>Çözüm</summary>
+<summary>Solution</summary>
 
 ```apex3
 <apex3>
@@ -109,6 +109,6 @@ io.write(text.join(arr.map(text.split("a,b,c", ","), buyut), "-") + "\n");
 
 </details>
 
-## Sıradaki ders
+## Next lesson
 
-[Sayılar](04-egitim-sayi.md) — `math.*` ile hesaplama, istatistik ve rastgelelik.
+[Numbers](04-egitim-sayi.md) — `math.*` ile hesaplama, istatistik ve rastgelelik.

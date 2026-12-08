@@ -1,0 +1,38 @@
+Apex3 License
+Version 1.0, 2026
+
+Copyright (c) 2026 Ibrahim Anadol / TakimCizgisi LSH
+All rights reserved except as expressly granted below.
+
+1. Permission
+   Permission is granted, free of charge, to any person or organization
+   (individual or commercial) to obtain, use, run, copy, modify, and
+   distribute Apex3 and modified versions of Apex3, subject to the conditions
+   in this license.
+
+2. Conditions
+   a. Attribution / name. You must clearly state that the software is Apex3
+      (or is based on / includes Apex3) in a reasonable and visible place
+      (for example documentation, about page, package description, or source
+      notice). You may not present Apex3 as an unrelated or different product.
+   b. No resale as a different product. You may not sell, sublicense, rebrand,
+      or distribute Apex3 (or a modified version of Apex3) as a different or
+      competing product. This includes selling it under a different name or
+      claiming it as your own original product. Using Apex3 as part of your own
+      application, service, or internal tooling is allowed, as long as Apex3 is
+      attributed as required above.
+   c. License notice. This license text must be included with copies or
+      substantial portions of Apex3.
+
+3. Third-party components
+   Apex3 includes or may depend on third-party components that are licensed
+   under their own terms. Those components remain governed by their own
+   licenses. See THIRD_PARTY_NOTICES.md.
+
+4. Disclaimer
+   APEX3 IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED,
+   INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR
+   A PARTICULAR PURPOSE, AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR
+   COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES, OR OTHER LIABILITY,
+   WHETHER IN AN ACTION OF CONTRACT, TORT, OR OTHERWISE, ARISING FROM, OUT OF,
+   OR IN CONNECTION WITH APEX3 OR THE USE OR OTHER DEALINGS IN APEX3.

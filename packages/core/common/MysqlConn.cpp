@@ -187,7 +187,7 @@ bool MysqlConn::runPrepared(const std::string& sql,
                 bind.buffer = &buffers[c][0];
                 bind.buffer_length = kChunk;
                 bind.length = &got[c];
-                bind.is_null = &isNull[c];
+                bind.is_null = reinterpret_cast<my_bool*>(&isNull[c]);
             }
             if (mysql_stmt_bind_result(stmt, resultBinds.data()) != 0) {
                 errorOut = mysql_stmt_error(stmt);
@@ -217,8 +217,7 @@ bool MysqlConn::runPrepared(const std::string& sql,
                                 overflow.buffer_length = kChunk;
                                 overflow.length = &got[c];
                                 if (mysql_stmt_fetch_column(
-                                        stmt, &overflow, c, offset,
-                                        kChunk) != 0) {
+                                        stmt, &overflow, c, offset) != 0) {
                                     break;
                                 }
                                 unsigned long piece =
@@ -266,7 +265,8 @@ bool MysqlConn::execPrepared(const std::string& sql,
 
 bool MysqlConn::queryPrepared(const std::string& sql,
                               const std::vector<DbParam>& params,
-                              DbResult& out, std::string& errorOut) {
+                              DbResult& out, std::string& errorOut, bool typed) {
+    (void)typed; // typed result mapping is normalized by higher-level Db API.
     out.header.clear();
     out.rows.clear();
     if (!open_ || !db_) {

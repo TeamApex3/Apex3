@@ -11,8 +11,8 @@
 #endif
 
 #define MyAppName "Apex3"
-#define MyAppPublisher "Apex3 Project"
-#define MyAppURL "https://github.com/anomalyco/opencode"
+#define MyAppPublisher "Ibrahim Anadol / TakimCizgisi LSH"
+#define MyAppURL "https://github.com/ibrahim-anadol/apex3"
 #define MyExeName "apex3.exe"
 
 [Setup]
@@ -27,7 +27,7 @@ UninstallDisplayIcon={app}\bin\{#MyExeName}
 DefaultDirName={autopf}\{#MyAppName}
 DefaultGroupName={#MyAppName}
 DisableProgramGroupPage=yes
-LicenseFile=
+LicenseFile=..\LICENSE
 OutputDir=..\dist
 OutputBaseFilename=Apex3-Setup-{#MyAppVersion}
 Compression=lzma2/max

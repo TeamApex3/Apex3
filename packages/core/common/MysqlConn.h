@@ -30,7 +30,7 @@ public:
                       std::string* errorOut = NULL) override;
     bool queryPrepared(const std::string& sql,
                        const std::vector<DbParam>& params, DbResult& out,
-                       std::string& errorOut) override;
+                       std::string& errorOut, bool typed = false) override;
 
     long long lastInsertId() const override;
     long long changes() const override;

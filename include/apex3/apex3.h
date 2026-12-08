@@ -15,7 +15,7 @@
 extern "C" {
 #endif
 
-#define APEX3_VERSION_STRING "0.1.0"
+#define APEX3_VERSION_STRING "0.2.0"
 
 typedef struct apex3_engine apex3_engine;
 
@@ -27,7 +27,7 @@ typedef struct apex3_result {
     char* error;
 } apex3_result;
 
-/* Returns the Apex3 runtime version string, e.g. "0.1.0". */
+/* Returns the Apex3 runtime version string, e.g. "0.2.0". */
 const char* apex3_version(void);
 
 /* Creates a new engine instance. Caller owns the result and must free it with

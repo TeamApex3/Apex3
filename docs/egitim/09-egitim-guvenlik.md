@@ -1,6 +1,6 @@
-# 09 — Güvenlik ve doğrulama
+# 09 - Security and Validation
 
-**Amaç:** özet/imza üretmek, kullanıcı girdisini doğrulamak, CSRF koruması kurmak.
+**Goal:** özet/imza üretmek, kullanıcı girdisini doğrulamak, CSRF koruması kurmak.
 
 ## 1. Özet ve imza
 
@@ -14,7 +14,7 @@
 Parolaları asla düz metin saklama; `crypto.hash` çıktısını kullan.
 
 #### crypto
-| Adres | İmza | Amaç | Eski ad |
+| Address | Signature | Purpose | Legacy name |
 |---|---|---|---|
 | `crypto.check` | `(key, msg, sig)` | HMAC imzasını sabit zamanlı olarak doğrular | — |
 | `crypto.eq` | `(a, b)` | İki değeri sabit zamanlı karşılaştırır | `crypto.constantTimeEquals` |
@@ -38,7 +38,7 @@ io.write(conv.str(check.all(sonuclar)) + "\n");
 ```
 
 #### check
-| Adres | İmza | Amaç | Eski ad |
+| Address | Signature | Purpose | Legacy name |
 |---|---|---|---|
 | `check.all` | `(rules)` | Doğrulama sonuçlarının tamamı doğruysa true döndürür | `validation.all` |
 | `check.any` | `(rules)` | Doğrulama sonuçlarından en az biri doğruysa true döndürür | `validation.any` |
@@ -71,13 +71,13 @@ if (req.method() == "POST") {
 ```
 
 #### csrf
-| Adres | İmza | Amaç | Eski ad |
+| Address | Signature | Purpose | Legacy name |
 |---|---|---|---|
 | `csrf.field` | `()` | CSRF token'ı için gizli form input HTML'i üretir | `security.csrfField` |
 | `csrf.token` | `()` | Oturuma ait CSRF token'ını döndürür veya oluşturur | `security.csrfToken` |
 | `csrf.verify` | `(token)` | Verilen CSRF token'ını oturumunkiyle sabit zamanlı karşılaştırır | `security.csrfVerify` |
 
-## 4. Çalışan örnek
+## 4. Çalışan example
 
 ```apex3
 <apex3>
@@ -90,12 +90,12 @@ io.write("email=" + conv.str(check.email("ada@ornek.com")) + "\n");
 </apex3>
 ```
 
-## 5. Alıştırma
+## 5. Exercise
 
 Bir e-posta ve bir yaş değerini `check.collect` ile sına; ikisi de geçerliyse `"ok"` yaz. (İpucu: `check.all(check.collect(...))`.)
 
 <details>
-<summary>Çözüm</summary>
+<summary>Solution</summary>
 
 ```apex3
 <apex3>
@@ -109,6 +109,6 @@ Kurallar dize olarak verilir: `"required"`, `"email"`, `"url"`, `"int"`, `"min"`
 
 </details>
 
-## Sıradaki ders
+## Next lesson
 
 [Veritabanı](10-egitim-veritabani.md) — `db.*`, `sql.*`.

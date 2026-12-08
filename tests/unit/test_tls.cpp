@@ -6,6 +6,7 @@
 
 #include "common/Fs.h"
 #include "common/Http.h"
+#include "common/TlsOptions.h"
 #include "config/Config.h"
 #include "net/NetSocket.h"
 #include "server/HttpServer.h"
@@ -16,6 +17,36 @@
 #endif
 
 using namespace apex3;
+
+APX_TEST(tls_options_round_trip) {
+    const TlsOptions original = tls::options();
+    TlsOptions custom;
+    custom.minVersion = "1.3";
+    custom.verifyPeer = false;
+    custom.verifyHost = false;
+    custom.caFile = "custom-ca.pem";
+    tls::setOptions(custom);
+
+    const TlsOptions got = tls::options();
+    APX_CHECK_EQ(got.minVersion, std::string("1.3"));
+    APX_CHECK(!got.verifyPeer);
+    APX_CHECK(!got.verifyHost);
+    APX_CHECK_EQ(got.caFile, std::string("custom-ca.pem"));
+
+    tls::setOptions(original);
+}
+
+#ifdef APEX3_WITH_TLS
+APX_TEST(tls_min_version_rejects_unknown_value) {
+    SSL_CTX* ctx = SSL_CTX_new(TLS_client_method());
+    APX_CHECK(ctx != NULL);
+    std::string error;
+    APX_CHECK(!tls::applyMinVersion(ctx, "9.9", error));
+    APX_CHECK(error.find("unsupported tls-min") != std::string::npos);
+    APX_CHECK(tls::applyMinVersion(ctx, "1.2", error));
+    SSL_CTX_free(ctx);
+}
+#endif
 
 APX_TEST(tls_client_rejects_unsupported_url) {
     // No network access: a non-http(s) scheme must fail during URL parsing

@@ -2,7 +2,7 @@ cmake_minimum_required(VERSION 3.10)
 
 project(Apex3 LANGUAGES CXX C)
 
-set(APEX3_VERSION "0.1.0")
+set(APEX3_VERSION "0.2.0")
 
 set(CMAKE_CXX_STANDARD 14)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -52,6 +52,7 @@ set(APEX3_ASSETS
     docs/database.md
     docs/packages.md
     docs/roadmap.md
+    docs/api-reference.md
     include/apex3/apex3.h
     examples/hello.apex3
     examples/info-page.apex3
@@ -66,6 +67,7 @@ set(APEX3_ASSETS
     examples/routes.apex3
     examples/procedural.apex3
     examples/extended-api.apex3
+    examples/control-flow.apex3
     examples/events.apex3
     examples/broken.apex3
     examples/parts/greeter.apx3)

@@ -1,6 +1,6 @@
-# 07 — Zaman, zamanlayıcı, önbellek
+# 07 - Time, Scheduler, Cache
 
-**Amaç:** tarih/saat üretmek, gecikmeli ve yinelenen iş kurmak, süreli veri saklamak.
+**Goal:** tarih/saat üretmek, gecikmeli ve yinelenen iş kurmak, süreli veri saklamak.
 
 ## 1. Zamanı okumak ve biçimlendirmek
 
@@ -28,7 +28,7 @@ clock.stopRepeat(tekrar);
 `clock.sleep(ms)` ise bloke eder; sunucu içinde kullanma.
 
 #### clock
-| Adres | İmza | Amaç | Eski ad |
+| Address | Signature | Purpose | Legacy name |
 |---|---|---|---|
 | `clock.add` | `(t, n, unit)` | Zamana n birim (s/m/h/d) ekleyip biçimli dize döndürür | — |
 | `clock.after` | `(fn, ms)` | fn işlevini ms milisaniye sonra bir kez çalıştırır, zamanlayıcı kimliği verir | `time.setTimeout` |
@@ -46,7 +46,7 @@ clock.stopRepeat(tekrar);
 | `clock.today` | `()` | Bugünün tarihini YYYY-AA-GG biçiminde döndürür | `time.today` |
 | `clock.weekday` | `(t)` | Haftanın gün numarasını döndürür (0 Pazar) | — |
 #### cron
-| Adres | İmza | Amaç | Eski ad |
+| Address | Signature | Purpose | Legacy name |
 |---|---|---|---|
 | `cron.cancel` | `(id)` | Zamanlanmış işi iptal eder, bool döndürür | — |
 | `cron.every` | `(interval, fn)` | İşlevi verilen aralıkla tekrarlar ve zamanlayıcı kimliği döndürür | — |
@@ -58,7 +58,7 @@ clock.stopRepeat(tekrar);
 `cache.save(path)` / `cache.load(path)` anlık görüntüyü diske yazar/yükler; `load` bozuk dosyada mevcut veriye dokunmaz.
 
 #### cache
-| Adres | İmza | Amaç | Eski ad |
+| Address | Signature | Purpose | Legacy name |
 |---|---|---|---|
 | `cache.clear` | `()` | Önbellekteki tüm girişleri siler | — |
 | `cache.del` | `(k)` | Anahtarı siler; silinmişse true döndürür | — |
@@ -73,7 +73,7 @@ clock.stopRepeat(tekrar);
 | `cache.size` | `()` | Önbellekteki giriş sayısını döndürür | — |
 | `cache.ttl` | `(k)` | Kalan TTL saniyesini döndürür: -1 süresiz, 0 süresi dolmuş veya yok | — |
 
-## 4. Çalışan örnek
+## 4. Çalışan example
 
 ```apex3
 <apex3>
@@ -88,12 +88,12 @@ io.write("yeni ttl=" + conv.str(cache.ttl("sayac")) + "\n");
 </apex3>
 ```
 
-## 5. Alıştırma
+## 5. Exercise
 
 Bir anahtarı TTL'siz (`-1`) sakla, `cache.save` ile geçici dizine kaydet, `cache.clear` yapıp `cache.load` ile geri yükle ve değeri yaz.
 
 <details>
-<summary>Çözüm</summary>
+<summary>Solution</summary>
 
 ```apex3
 <apex3>
@@ -109,6 +109,6 @@ fs.remove(p);
 
 </details>
 
-## Sıradaki ders
+## Next lesson
 
-[Ağ ve URL](08-egitim-ag.md) — `net.*`, `url.*`, `qs.*`, `enc.*`.
+[Network and URL](08-egitim-ag.md) — `net.*`, `url.*`, `qs.*`, `enc.*`.

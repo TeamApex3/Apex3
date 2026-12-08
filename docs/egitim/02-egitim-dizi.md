@@ -1,20 +1,20 @@
-# 02 — Diziler ve test
+# 02 - Arrays and Testing
 
-**Amaç:** `arr.*` ile dizi dönüşümleri, `test.*` ile örnek içinde doğrulama yazmak.
+**Goal:** `arr.*` ile dizi dönüşümleri, `test.*` ile example içinde doğrulama yazmak.
 
-## 1. Diziyi ikiye ayır: yerinde mi, yeni mi?
+## 1. Two kinds of array operations
 
-| Tür | Adresler | Kural |
+| Type | Addresses | Rule |
 |---|---|---|
-| **Yeni dizi döndürür** | `map`, `filter`, `slice`, `unique`, `union`, `intersect`, `diff`, `flatten`, `flatMap`, `reverse`* | Kaynağı bozmaz; sonucu `let` ile al |
-| **Kaynağı değiştirir** | `add`, `put`, `del`, `pop`, `clear`, `sort`, `reverse`* | Diziyi doğrudan günceller |
-| **Tek değer döndürür** | `find`, `first`, `last`, `pos`, `has`, `count`, `some`, `every`, `reduce` | Koşul veya toplama |
+| **Returns a new array** | `map`, `filter`, `slice`, `unique`, `union`, `intersect`, `diff`, `flatten`, `flatMap`, `reverse`* | Does not modify source; assign the result with `let` |
+| **Mutates the source** | `add`, `put`, `del`, `pop`, `clear`, `sort`, `reverse`* | Updates the array directly |
+| **Returns a single value** | `find`, `first`, `last`, `pos`, `has`, `count`, `some`, `every`, `reduce` | Condition or aggregation |
 
-`arr.reverse` hem yerinde çevirir hem diziyi döndürür; iki sütunda da görünür.
+`arr.reverse` reverses in place and also returns the array; it appears in both rows.
 
-## 2. Geri çağrı = fonksiyon adı
+## 2. Callback = function name
 
-Apex3'te anonim `fn` yok. Callback olarak **tanımlanmış fonksiyonun adını** verirsin:
+Apex3 has no anonymous `fn`. Pass the **name of a defined function** as the callback:
 
 ```apex3
 fn buyuk(x) { return x > 2; }
@@ -24,10 +24,10 @@ fn toplam(acc, x) { return acc + x; }
 
 `arr.map(dizi, kare)`, `arr.filter(dizi, buyuk)`, `arr.reduce(dizi, toplam, 0)`.
 
-## 3. Tam adres listesi
+## 3. Full address list
 
 #### arr
-| Adres | İmza | Amaç | Eski ad |
+| Address | Signature | Purpose | Legacy name |
 |---|---|---|---|
 | `arr.add` | `(a, v)` | Diziye değer ekler (yerinde) ve diziyi döndürür | `array.push` |
 | `arr.chunk` | `(a, n)` | Diziyi n uzunluğundaki parçalara böler | `array.chunk` |
@@ -62,14 +62,14 @@ fn toplam(acc, x) { return acc + x; }
 | `arr.unique` | `(a)` | Yinelenen öğeleri kaldırılmış yeni dizi döndürür | `array.unique` |
 | `arr.zip` | `(a, b)` | İki diziyi [x,y] çiftleri olarak eşleştirir | `array.zip` |
 #### test
-| Adres | İmza | Amaç | Eski ad |
+| Address | Signature | Purpose | Legacy name |
 |---|---|---|---|
-| `test.eq` | `(actual, expected)` | İki değeri eşitlik açısından sınar, farklıysa hata verir | — |
+| `test.eq` | `(actual, expected)` | İki değeri eşitlik açısından sınar, farklıysa throws an error | — |
 | `test.fail` | `(message)` | Verilen mesajla koşulsuz test hatası oluşturur | — |
 | `test.no` | `(value)` | Değerin yanlış (falsy) olmasını bekler | — |
 | `test.ok` | `(value)` | Değerin doğru (truthy) olmasını bekler | — |
 
-## 4. Çalışan örnek
+## 4. Çalışan example
 
 ```apex3
 <apex3>
@@ -93,14 +93,14 @@ test.ok(true);
 </apex3>
 ```
 
-Diziyi yazdırırken `conv.str` yerine `json.write` kullan: ilki `"Array"` verir, ikincisi gerçek içeriği.
+When printing arrays, use `json.write` instead of `conv.str`: the first gives `"Array"`, the second shows real content.
 
-## 5. Alıştırma
+## 5. Exercise
 
-`[1,2,3,4]` dizisini `arr.chunk` ile ikişerli parçalara böl, her parçanın toplamını `arr.reduce` ile bul ve sonuçları `io.write` ile yaz. Beklenen: `[3,7]`.
+`[1,2,3,4]` dizisini `arr.chunk` ile ikişerli parçalara böl, her parçanın toplamını `arr.reduce` ile bul ve sonuçları `io.write` ile yaz. Expected: `[3,7]`.
 
 <details>
-<summary>Çözüm</summary>
+<summary>Solution</summary>
 
 ```apex3
 <apex3>
@@ -115,6 +115,6 @@ io.write(json.write(toplamlar) + "\n");
 
 </details>
 
-## Sıradaki ders
+## Next lesson
 
-[Metin ve HTML](03-egitim-metin.md) — `text.*` ile metin işleme, `html.*` ile güvenli çıktı.
+[Text and HTML](03-egitim-metin.md) - process text with `text.*` and produce safe output with `html.*`.

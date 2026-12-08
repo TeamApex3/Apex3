@@ -138,21 +138,46 @@ if(APEX3_WITH_TLS)
     endif()
 endif()
 
-option(APEX3_WITH_MARIADB "Build the native MariaDB/MySQL driver (libmariadb)" ON)
+option(APEX3_WITH_MARIADB "Build the native MariaDB/MySQL driver (libmariadb, vendored)" ON)
 if(APEX3_WITH_MARIADB)
-    find_path(APEX3_MARIADB_INCLUDE_DIR NAMES mysql.h
-        PATH_SUFFIXES mariadb mysql
-        HINTS "${APEX3_MYSQL_HINT}/include" ENV APEX3_MARIADB_INCLUDE)
-    find_library(APEX3_MARIADB_LIBRARY NAMES libmariadb mariadb
-        HINTS "${APEX3_MYSQL_HINT}/lib" ENV APEX3_MARIADB_LIB)
-    if(APEX3_MARIADB_INCLUDE_DIR AND APEX3_MARIADB_LIBRARY)
+    set(_apex3_mariadb_dir "${CMAKE_SOURCE_DIR}/third_party/mariadb-connector-c")
+    if(EXISTS "${_apex3_mariadb_dir}/CMakeLists.txt")
+        # Build vendored MariaDB Connector/C statically (ships with the repo).
+        set(WITH_UNIT_TESTS OFF CACHE BOOL "" FORCE)
+        set(WITH_DYNCOL OFF CACHE BOOL "" FORCE)
+        set(WITH_EXTERNAL_ZLIB ON CACHE BOOL "" FORCE)
+        set(WITH_CURL OFF CACHE BOOL "" FORCE)
+        set(WITH_SSL OFF CACHE BOOL "" FORCE)
+        set(WITH_MYSQLCOMPAT OFF CACHE BOOL "" FORCE)
+        set(WITH_MSI OFF CACHE BOOL "" FORCE)
+        set(INSTALL_PLUGINDIR_DEFAULT "" CACHE STRING "" FORCE)
+        set(BUILD_SHARED_LIBS OFF CACHE BOOL "" FORCE)
+        set(APEX3_EMBED_MARIADB ON)
+        # Connector source declares an old cmake_minimum_required; allow modern CMake.
+        set(CMAKE_POLICY_VERSION_MINIMUM 3.5)
+        # GCC 15+ defaults to C23 where 'bool' is a keyword; connector typedefs bool.
+        set(_old_cstd "${CMAKE_C_STANDARD}")
+        set(CMAKE_C_STANDARD 99)
+        set(CMAKE_C_STANDARD_REQUIRED OFF)
+        add_subdirectory("${_apex3_mariadb_dir}" "${CMAKE_BINARY_DIR}/_deps/mariadb-connector-c" EXCLUDE_FROM_ALL)
+        set(CMAKE_C_STANDARD "${_old_cstd}")
+        unset(CMAKE_POLICY_VERSION_MINIMUM)
         target_sources(apex3_core PRIVATE common/MysqlConn.cpp)
         target_compile_definitions(apex3_core PUBLIC APEX3_WITH_MARIADB)
-        target_include_directories(apex3_core PUBLIC "${APEX3_MARIADB_INCLUDE_DIR}")
-        target_link_libraries(apex3_core PUBLIC "${APEX3_MARIADB_LIBRARY}")
-        message(STATUS "Apex3 core: MariaDB driver enabled (${APEX3_MARIADB_LIBRARY})")
+        # Connector exports include dirs from its targets; link statically.
+        if(TARGET mariadbclient)
+            target_link_libraries(apex3_core PUBLIC mariadbclient)
+        elseif(TARGET libmariadb)
+            target_link_libraries(apex3_core PUBLIC libmariadb)
+        else()
+            message(FATAL_ERROR "Apex3 core: vendored MariaDB connector did not provide a library target")
+        endif()
+        target_include_directories(apex3_core PUBLIC
+            "${_apex3_mariadb_dir}/include"
+            "${CMAKE_BINARY_DIR}/_deps/mariadb-connector-c/include")
+        message(STATUS "Apex3 core: MariaDB/MySQL driver enabled (vendored, static)")
     else()
-        message(STATUS "Apex3 core: libmariadb not found - mysql driver disabled")
+        message(FATAL_ERROR "Apex3 core: APEX3_WITH_MARIADB=ON but vendored connector missing at ${_apex3_mariadb_dir}")
     endif()
 endif()
 

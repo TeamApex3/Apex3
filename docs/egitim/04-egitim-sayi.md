@@ -1,6 +1,6 @@
-# 04 — Sayılar
+# 04 - Numbers
 
-**Amaç:** `math.*` ile temel hesaplama, istatistik ve deterministik rastgelelik.
+**Goal:** `math.*` ile temel hesaplama, istatistik ve deterministik rastgelelik.
 
 ## 1. Dönüşüm ve yuvarlama
 
@@ -28,7 +28,7 @@ io.write("med=" + conv.str(math.median(notlar)) + "\n");
 ## 4. Tam adres listesi
 
 #### math
-| Adres | İmza | Amaç | Eski ad |
+| Address | Signature | Purpose | Legacy name |
 |---|---|---|---|
 | `math.abs` | `(x)` | Sayının mutlak değerini döndürür | — |
 | `math.avg` | `(a)` | Sayı dizisinin aritmetik ortalamasını döndürür | — |
@@ -55,7 +55,7 @@ io.write("med=" + conv.str(math.median(notlar)) + "\n");
 | `math.trunc` | `(x)` | Sayının ondalık kısmını atar | — |
 | `math.variance` | `(a)` | Sayı dizisinin varyansını döndürür | — |
 
-## 5. Çalışan örnek
+## 5. Çalışan example
 
 ```apex3
 <apex3>
@@ -70,12 +70,12 @@ io.write("stddev=" + conv.str(math.stddev([2,4,4,4,5,5,7,9])) + "\n");
 </apex3>
 ```
 
-## 6. Alıştırma
+## 6. Exercise
 
-`[10, 20, 30, 40]` dizisinin ortalamasını, varyansını ve `%75` yüzdeliğini yaz. Beklenen: `25`, `125`, `32.5` (yüzdelik yönteme göre değişebilir; `math.percentile` dokümanındaki tanıma bak).
+`[10, 20, 30, 40]` dizisinin ortalamasını, varyansını ve `%75` yüzdeliğini yaz. Expected: `25`, `125`, `32.5` (yüzdelik yönteme göre değişebilir; `math.percentile` dokümanındaki tanıma bak).
 
 <details>
-<summary>Çözüm</summary>
+<summary>Solution</summary>
 
 ```apex3
 <apex3>
@@ -88,6 +88,6 @@ io.write("p75=" + conv.str(math.percentile(a, 75)) + "\n");
 
 </details>
 
-## Sıradaki ders
+## Next lesson
 
 [JSON, CSV, XML](05-egitim-veri.md) — veri değişimi biçimleri.

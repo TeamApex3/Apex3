@@ -4,10 +4,10 @@
   <errors mode="report" overlay="true"/>
   <extensions list=".apex3,.apx3"/>
 
-  <!-- Guvenlik hardening: ayrinti docs/security.md.
-       cors: cross-origin response'larda Access-Control-Allow-Origin degeri
-       (ornek: cors="https://example.com" veya cors="*"); bos birakilmazsa
-       CORS header'i gonderilmez, OPTIONS istekleri 204 ile yanitlanir. -->
+  <!-- Security hardening: see docs/security.md for details.
+       cors: Access-Control-Allow-Origin value for cross-origin responses
+       (example: cors="https://example.com" or cors="*"); when empty,
+       no CORS header is sent and OPTIONS requests return 204. -->
   <security csrf="on" csrf-param="csrf_token" csp="nonce" cors=""
             max-body="1m" max-header="16k" max-url="8k" read-timeout="5000"
             ws-origin="self" ws-token="on"
@@ -20,27 +20,27 @@
   <i18n dir="i18n" locale="tr" fallback="en"/>
   <mail file="mail.log" from="apex3@localhost"/>
 
-  <!-- Ornek bagimliliklar. Registry tanimliysa apex3 -i ile kurulur. -->
+  <!-- Example dependencies. Installed with `apex3 -i` when a registry is configured. -->
   <dependencies>
     <!-- <package name="@Apex3/http-router" version="1.2.0"/> -->
     <!-- <package name="json" version="latest"/> -->
   </dependencies>
 
   <packages>
-    <!-- Sunucu gerekmez: statik index.xml GitHub Release icinde durabilir. -->
+    <!-- No server required: a static index.xml can live in a GitHub Release. -->
     <!-- <registry url="https://github.com/OWNER/REPO/releases/latest/download/index.xml"/> -->
-    <!-- Alternatif: APEX3_REGISTRY_URL ortam degiskeni (config.xml'e gerek yok). -->
+    <!-- Alternative: APEX3_REGISTRY_URL environment variable (no config.xml needed). -->
     <install-dir>apex3_packages</install-dir>
     <!-- <cache-dir>${ENV:USERPROFILE}/.apex3/cache</cache-dir> -->
   </packages>
 
-  <!-- Adlandirilmis veritabani baglantilari: db.open() / db.open("app") -->
-  <!-- PDO-style prenkler makinedeki surucuye yonlenir: postgres:, sqlsrv:,
-       oracle:, odbc: ... SQLite gomulu; uzak DB icin ODBC surucusu gerekir.
-       Bilinen adlar + kurulu suruculer sirayla denenir; odbc-driver= ile
-       ozel bir ad zorunlu kilinabilir. "apex3 db drivers" ile kurulu
-       suruculeri, "apex3 db check <name>" ile baglantiyi sineyebilirsin.
-       Ayrinti: docs/database.md -->
+  <!-- Named database connections: db.open() / db.open("app") -->
+  <!-- PDO-style prefixes map to a driver on this machine: postgres:, sqlsrv:,
+       oracle:, odbc: ... SQLite is embedded; remote DBs require an ODBC driver.
+       Known names + installed drivers are tried in order; odbc-driver= can force
+       a specific driver name. Use "apex3 db drivers" to list installed drivers
+       and "apex3 db check <name>" to test a connection.
+       Details: docs/database.md -->
   <database default="app"
              pool="true" pool-max="4" pool-idle-timeout="60"
              pool-health-check="true">
@@ -54,8 +54,8 @@
     -->
   </database>
 
-  <!-- Imzali oturum cookie'si (bkz. docs/language.md 9.1).
-       Sirlari config.xml'de tutmayin: secret-env veya secret-file kullanin.
+  <!-- Signed session cookie (see docs/language.md 9.1).
+       Do not store secrets in config.xml: use secret-env or secret-file.
     <session secret-env="APEX3_SESSION_SECRET" samesite="Lax"/>
   -->
 </config>
