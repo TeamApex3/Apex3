@@ -3,6 +3,20 @@
 namespace apex3cli {
 using namespace apex3;
 
+static std::string quoteForShell(const std::string& s) {
+#ifdef _WIN32
+    return "\"" + s + "\"";
+#else
+    std::string out = "'";
+    for (std::size_t i = 0; i < s.size(); ++i) {
+        if (s[i] == '\'') out += "'\\''";
+        else out += s[i];
+    }
+    out += "'";
+    return out;
+#endif
+}
+
 int cmdSelfInstall(const std::vector<std::string>& args) {
     std::string scope;
     std::string installDir;
@@ -69,24 +83,14 @@ int cmdSelfInstall(const std::vector<std::string>& args) {
         std::string script =
             fs::join(fs::parent(fs::parent(selfPath)), "install.sh");
         if (fs::isFile(script)) {
-            // No shell: untrusted paths cannot close a quote and inject commands.
-            std::vector<std::string> args;
-            args.push_back("sh");
-            args.push_back(script);
-            if (!installDir.empty()) {
-                args.push_back("-InstallDir");
-                args.push_back(installDir);
-            }
-            if (scope == "machine") {
-                args.push_back("-Scope");
-                args.push_back("machine");
-            } else if (scope == "user") {
-                args.push_back("-Scope");
-                args.push_back("user");
-            }
-            if (noPath) args.push_back("-NoPath");
-            if (quiet) args.push_back("-Quiet");
-            int code = SelfExtract::runArgv(args);
+            // Keep this path dependency-free; install.sh is shipped by our package.
+            std::string commandLine = "sh " + quoteForShell(script);
+            if (!installDir.empty()) commandLine += " -InstallDir " + quoteForShell(installDir);
+            if (scope == "machine") commandLine += " -Scope machine";
+            else if (scope == "user") commandLine += " -Scope user";
+            if (noPath) commandLine += " -NoPath";
+            if (quiet) commandLine += " -Quiet";
+            int code = SelfExtract::run(commandLine);
             if (code < 0) {
                 std::cerr << "apex3: could not run install script: " << script
                           << "\n";
@@ -149,30 +153,16 @@ int cmdSelfInstall(const std::vector<std::string>& args) {
         return 1;
     }
     std::string runner = "sh";
-    std::vector<std::string> installArgs;
-    installArgs.push_back("sh");
-    installArgs.push_back(script);
-    if (!installDir.empty()) {
-        installArgs.push_back("-InstallDir");
-        installArgs.push_back(installDir);
-    }
-    if (scope == "machine") {
-        installArgs.push_back("-Scope");
-        installArgs.push_back("machine");
-    } else if (scope == "user") {
-        installArgs.push_back("-Scope");
-        installArgs.push_back("user");
-    }
-    if (noPath) installArgs.push_back("-NoPath");
-    if (quiet) installArgs.push_back("-Quiet");
+    std::string commandLine = "sh " + quoteForShell(script);
+    if (!installDir.empty()) commandLine += " -InstallDir " + quoteForShell(installDir);
+    if (scope == "machine") commandLine += " -Scope machine";
+    else if (scope == "user") commandLine += " -Scope user";
+    if (noPath) commandLine += " -NoPath";
+    if (quiet) commandLine += " -Quiet";
 #endif
 
     if (!quiet) std::cout << "Installing Apex3...\n\n";
-#ifdef _WIN32
     int code = SelfExtract::run(commandLine);
-#else
-    int code = SelfExtract::runArgv(installArgs);
-#endif
     if (code < 0) {
         std::cerr << "apex3: could not run install script: " << runner << "\n";
     }
